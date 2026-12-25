@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>입모양 따라 하기</title>
+<meta name="claude:search" content="폰 카메라로 하는 입모양 게임. 붕어가 소리 없이 입만 뻥긋하는 걸 보고 똑같이 따라 하면 점수가 나온다. 친구가 직접 입모양 문제를 내고 폰을 돌려 가며 맞히는 모드와, 가장 망가진 얼굴을 네 컷으로 모아 주는 화면이 있다. 파란 물속 배경에 주황 붕어. 립싱크, 입술 읽기, lip reading mimic game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta property="og:title" content="입모양 따라 하기">
+<meta property="og:description" content="붕어가 소리 없이 하는 말, 똑같이 뻥긋해 봐">
+<meta property="og:image" content="https://treditor88.github.io/ai-hub/mouth/share.png">
+<meta property="og:url" content="https://treditor88.github.io/ai-hub/mouth/">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-at="home">
+<header>
+  <button id="quit" class="flat">그만</button>
+  <span id="where"></span>
+  <button id="sound" class="flat" aria-pressed="true">소리 켬</button>
+</header>
+<main>
+  <canvas id="them" role="img" aria-label="입을 뻥긋하는 붕어"></canvas>
+  <canvas id="me" role="img" aria-label="내 카메라"></canvas>
+  <div id="count" aria-live="assertive"></div>
+</main>
+<section id="panel" aria-live="polite"></section>
+<video id="cam" playsinline muted></video>
+<script type="module" src="app.js"></script>
+</body>
+</html>

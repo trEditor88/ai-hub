@@ -332,7 +332,9 @@ const ERRS = { demo: '체험판에는 없는 기능이에요', network: '서버�
   album_limit: '앨범은 60개까지 만들 수 있어요', album_full: '이 앨범은 60곡이 다 찼어요', itunes: '미리듣기를 너무 빨리 불러와서 잠깐 막혔어요. 1분쯤 뒤에 다시 눌러 주세요', no_match: '맞는 곡을 더 찾지 못했어요. 기분을 바꿔 보세요' };
 const errMsg = (e) => ERRS[e] || '오류가 났어요(' + e + ')';
 
-function setAuth(a) { auth = a; lsSet(AK, a ? JSON.stringify(a) : null); if (!a) { me = {}; meP = null; [FK, SK, QK].forEach(k => lsSet(k, null)); stopAudio(); feedReset({}); } }
+function setAuth(a) {
+  const was = lsJson(AK), other = !a && (!auth || !!was && was.token !== auth.token);   // 옛 탭의 끝난 로그인이, 그사이 새로 로그인한 사람 것을 지우지 않게
+  auth = a; if (!other) lsSet(AK, a ? JSON.stringify(a) : null); if (!a) { me = {}; meP = null; if (!other) [FK, SK, QK].forEach(k => lsSet(k, null)); stopAudio(); feedReset({}); } }
 async function ssoFromHash() {
   const m = location.hash.match(/^#sso=([A-Za-z0-9]{40})$/);
   if (!m) return;
@@ -474,7 +476,7 @@ function collect(tracks, c, fresh) {
     if (!(await loadMe())) return { ok: false, error: me.err || 'network' };   // 모으던 앨범을 모르는 채로 새 앨범을 만들지 않게
     const seed = seedOf(c), a = me.album;
     const into = fresh ? '' : c.into || (a && a.seed === seed && Date.now() - Math.max(a.curAt, a.updatedAt) < ALBUM_REST ? a.id : '');
-    let r = await api('musicAlbumAdd', into ? { id: into, tracks, cur: true } : { name: albumName(c), seed, tracks });
+    let r = await api('musicAlbumAdd', into ? { id: into, tracks, cur: true } : { name: albumName(c), seed, tracks, reuse: !fresh });
     if (into && (r.error === 'not_found' || r.error === 'album_full')) { delete c.into; r = await api('musicAlbumAdd', { name: albumName(c), seed, tracks }); }
     if (r.ok) { me.album = r.album; lib.ver++; lib.albums = lib.album = null; feedTop(); if (tab === 'lib' && lib.seg === 'album') render(); }
     return r;
@@ -483,12 +485,12 @@ function collect(tracks, c, fresh) {
 }
 
 /* ── 넘기기 ── 카드 목록(list)은 미리듣기까지 확인된 곡, later 는 아직 확인 전. 다음 세 곡만 앞서 확인하고, 다섯 곡쯤 남으면 다음 묶음을 미리 받는다 */
-const feed = { ctx: {}, list: [], later: [], idx: 0, gen: 0, auto: 0, autoMove: false, loading: false, checking: false, branch: '', err: '', errAt: 0, tries: 0, dry: 0, last: '', passed: [], kept: [], strip: null, tail: null, top: null, lock: 0 };
+const feed = { ctx: {}, list: [], later: [], idx: 0, gen: 0, auto: 0, autoMove: false, loading: false, checking: false, branch: '', turning: false, byHand: false, pcOk: false, err: '', errAt: 0, tries: 0, dry: 0, last: '', passed: [], kept: [], strip: null, tail: null, top: null, lock: 0 };
 function feedReset(ctx) {
-  feed.gen++; Object.assign(feed, { ctx, list: [], later: [], idx: 0, auto: 0, autoMove: false, loading: false, checking: false, branch: '', err: '', tries: 0, dry: 0, last: '', passed: [], kept: [] });
+  feed.gen++; Object.assign(feed, { ctx, list: [], later: [], idx: 0, auto: 0, autoMove: false, loading: false, checking: false, branch: '', turning: false, byHand: false, pcOk: false, err: '', tries: 0, dry: 0, last: '', passed: [], kept: [] });
   if (feed.strip) { feed.strip.replaceChildren(feed.tail); feed.strip.scrollTop = 0; tailPaint(); feedTop(); }
 }
-function feedStart(ctx, tracks) { stopAudio(); feedReset(ctx); if (tracks && tracks.length) feed.later = tracks.map(tr => ({ tr })); setTab('feed'); pump(); }
+function feedStart(ctx, tracks) { stopAudio(); feedReset(ctx); feed.byHand = !tracks; if (tracks && tracks.length) feed.later = tracks.map(tr => ({ tr })); setTab('feed'); pump(); }
 function feedSave() {
   if (!auth) return;
   const now = feed.list.slice(feed.idx).map(c => ({ tr: c.tr })).concat(feed.later).slice(0, 64);
@@ -520,36 +522,59 @@ async function pump() {
   }
   if (gen !== feed.gen) return;
   feed.checking = false; tailPaint(); feedSave();
-  if (!feed.loading && !feed.err && !feed.ctx.fixed && feed.list.length - feed.idx - 1 + feed.later.length <= REFILL) fetchMore();
+  if (!feed.loading && !feed.err && !feed.turning && !feed.ctx.fixed && feed.list.length - feed.idx - 1 + feed.later.length <= REFILL) fetchMore();
 }
 async function fetchMore() {
-  const gen = feed.gen, c = feed.ctx;
+  const gen = feed.gen, c = feed.ctx, hand = feed.byHand; feed.byHand = false;   // 사람이 누른 것만 하루 횟수를 다 쓴 뒤 집 PC(구독)로 넘어감
   if (feed.dry >= 3) { fail('no_match'); return tailPaint(); }   // 사람이 손대지 않는 동안에는 세 묶음까지만(틀 수 있는 곡이 드물어도 몫을 다 쓰지 않게)
   feed.loading = true; tailPaint();
-  if (!asked && !c.into && await pickUp(gen, c)) return;
+  const old = asked ? null : await pickUp(gen, c); if (gen !== feed.gen) return; if (old) return gotBatch(old, c);
+  askMark(c, feed.last);
+  const r = await recommend(Object.assign({ flow: true, pc: hand, mood: c.mood || '', text: c.text || '', passed: feed.passed, kept: feed.kept }, c.into ? { album: c.into } : {}));
   if (gen !== feed.gen) return;
-  asked = true; if (!c.into) lsSet(QK, JSON.stringify({ u: auth.user.id, at: Date.now(), seed: seedOf(c), prev: feed.last }));
-  const r = await recommend(Object.assign({ flow: true, mood: c.mood || '', text: c.text || '', passed: feed.passed, kept: feed.kept }, c.into ? { album: c.into } : {}));
-  if (gen !== feed.gen) return;
-  feed.loading = false; if (r.error === 'network') setTimeout(() => lsSet(QK, null), 400); else if (!r.ok) lsSet(QK, null);   // 새로 고치는 순간에도 network 로 끝나므로, 화면이 살아 있을 때만 지움
+  feed.loading = false; if (!r.ok) askDone(c, r.error);   // 새로 고치는 순간에도 network 로 끝나므로, 화면이 살아 있을 때만 지움
   if (r.left != null) me.left = r.left;
-  if (!r.ok) { if (r.error === 'not_found' && c.into) { delete c.into; return fetchMore(); } if (r.error === 'album_full') { delete c.into; delete c.name; } fail(r.error); return tailPaint(); }
-  gotBatch(r.tracks);
+  if (!r.ok) { if (r.error === 'not_found' && c.into) { delete c.into; return fetchMore(); } if (r.error === 'album_full') { delete c.into; delete c.name; } feed.pcOk = !!r.pc; fail(r.error); return tailPaint(); }
+  gotBatch(r.tracks, c);
 }
 const sig = (l) => l.length ? l[0].title + '|' + l[0].artist : '';
-function gotBatch(l) { feed.loading = false; feed.dry++; feed.tries = 0; feed.last = sig(l); feed.later.push(...l); feedSave(); lsSet(QK, null); pump(); }   // 저장한 뒤에 표시를 지움(iTunes 확인을 기다리다 새로 고쳐도 남게)
+function gotBatch(l, c) { feed.loading = false; feed.dry++; feed.tries = 0; feed.last = sig(l); feed.later.push(...l); feedSave(); askDone(c); pump(); }   // 저장한 뒤에 표시를 지움(iTunes 확인을 기다리다 새로 고쳐도 남게)
 let asked = false;   // 이 화면에서 추천을 부른 적이 있나
+// 부르는 동안의 표시(QK): 새로 고쳐도 무엇을 기다렸는지 알게. 끝나면 자기 것만 지운다
+function askMark(c, prev) { asked = true; lsSet(QK, JSON.stringify({ u: auth.user.id, at: Date.now(), seed: seedOf(c), into: c.into || '', ctx: c, prev })); }
+const askIs = (q, c) => !!q && q.seed === seedOf(c) && (q.into || '') === (c.into || '');
+function askDone(c, err) { const off = () => { if (askIs(lsJson(QK), c)) lsSet(QK, null); }; if (err === 'network') setTimeout(off, 400); else off(); }   // 새로 고치는 순간에도 network 로 끝나므로, 화면이 살아 있을 때만 지움
+const askLive = () => { const q = lsJson(QK); return q && auth && q.u === auth.user.id && Math.abs(Date.now() - q.at) < 90000 ? q : null; };
 // 묶음을 기다리다 새로 연 경우: 서버는 그 추천을 이미 만들었거나 만드는 중이라, 또 부르지 않고 기록에서 이어받는다(보낸 지 20초까지만 기다림)
-async function pickUp(gen, c) {
-  const q = lsJson(QK); if (!q || q.u !== auth.user.id || q.seed !== seedOf(c) || !(Math.abs(Date.now() - q.at) < 90000)) return false;
+async function pickUp(gen, c) {   // → 곡들 / null
+  const q = askLive(), said = c.into ? (c.name + ' 이어 채우기').slice(0, 200) : c.text || ''; if (!askIs(q, c)) return null;
   for (let n = 0; !n || Date.now() < q.at + 20000; n++) {
     if (n) await wait(2000);
-    const r = await api('musicHistory'); if (gen !== feed.gen) return true; if (!r.ok) return false;
-    const x = r.items.find(x => x.mood === (c.mood || '') && x.input === (c.text || ''));   // 가장 최근 것. 앞서 받은 묶음(prev)이면 아직 안 만들어진 것
-    if (x && (q.prev ? sig(x.tracks) !== q.prev : x.at > q.at - 60000)) { gotBatch(x.tracks); return true; }
+    const r = await api('musicHistory'); if (gen !== feed.gen || !r.ok) return null;
+    const x = r.items.find(x => x.mood === (c.mood || '') && x.input === said);   // 가장 최근 것. 앞서 받은 묶음(prev)이면 아직 안 만들어진 것
+    if (x && (q.prev ? sig(x.tracks) !== q.prev : x.at > q.at - 60000)) return x.tracks;
   }
-  return false;
+  return null;
 }
+// 기분 바꾸기: 새 곡이 올 때까지 듣던 줄을 그대로 두고, 와야 바꾼다(횟수를 다 썼거나 끊겨도 남은 곡이 안 사라짐)
+async function turn(ctx, again) {
+  if (feed.branch) return toast('먼저 고른 쪽을 찾고 있어요');
+  if (feed.idx >= feed.list.length && !feed.later.length) return feedStart(ctx);
+  const gen = feed.gen, name = ctxName(ctx); feed.turning = true; feed.branch = name; feedTop(); toast('‘' + name + '’ 곡을 고르고 있어요. 그동안 듣던 곡이 이어져요');
+  let l = again ? await pickUp(gen, ctx) : null, r = null; if (gen !== feed.gen) return;
+  if (!l && !again) {
+    askMark(ctx, ''); r = await recommend({ flow: true, pc: true, mood: ctx.mood || '', text: ctx.text || '', passed: feed.passed, kept: feed.kept });
+    if (gen !== feed.gen) return; if (r.left != null) me.left = r.left; if (r.ok) l = r.tracks;
+  }
+  let first = null, none = false; const rest = l ? l.slice() : [];
+  while (rest.length && !first) { const x = rest.shift(); try { const f = withWhy(await itFind(x), x); if (gen !== feed.gen) return; if (f && f.pv && !heard(f.id) && !noArtist(f.a)) first = f; } catch (e) { rest.unshift(x); break; } }
+  if (gen !== feed.gen) return;
+  if (l && !first && !rest.length) none = true;
+  if (!l || none) { feed.turning = false; feed.branch = ''; feedTop(); askDone(ctx, r && r.error); if (r || none) toast(none ? errMsg('no_match') : r.error === 'ai_user_limit' ? '오늘 횟수를 다 써서 못 바꿨어요. 듣던 곡은 그대로 있어요' : errMsg(r.error)); return pump(); }
+  if (mode === 'feed') stopAudio();
+  feedReset(ctx); feed.last = sig(l); feed.dry = 1; feed.later = (first ? [{ tr: first }] : []).concat(rest); feedSave(); askDone(ctx); pump();
+}
+
 // 붙잡은 곡에서 갈래로: 지금 줄은 계속 넘길 수 있고, 찾아지면 바로 다음 곡 자리에 끼운다
 async function branch(tr, way, text) {
   const gen = feed.gen, label = way ? WAYS[way] : text; closeSheet();
@@ -620,9 +645,10 @@ function go(d) { const s = feed.strip, i = Math.max(0, Math.min(feed.list.length
 function tailPaint() {
   const box = feed.tail.querySelector('.in'), c = feed.ctx, busy = feed.loading || feed.checking || feed.later.length > 0;
   const kids = feed.err ? [h('h2', null, feed.err === 'ai_user_limit' || feed.err === 'pc_busy' ? '오늘 몫을 다 들었어요' : '잠깐 멈췄어요'), h('p', null, errMsg(feed.err)),
-      feed.err === 'ai_user_limit' || feed.err === 'pc_busy' ? btn('glass', '모은 앨범 보기', () => { lib.seg = 'album'; lib.id = ''; setTab('lib'); }) : btn('glass', '다시 받기', () => { feed.err = ''; feed.dry = 0; tailPaint(); pump(); }),
+      feed.err === 'ai_user_limit' && feed.pcOk ? btn('glass', '집 PC 가 더 고르기', () => { feed.err = ''; feed.pcOk = false; feed.dry = 0; feed.byHand = true; tailPaint(); pump(); }) : null,
+      feed.err === 'ai_user_limit' || feed.err === 'pc_busy' ? btn('glass', '모은 앨범 보기', () => { lib.seg = 'album'; lib.id = ''; setTab('lib'); }) : btn('glass', '다시 받기', () => { feed.err = ''; feed.dry = 0; feed.byHand = true; tailPaint(); pump(); }),
       feed.err === 'no_match' ? btn('glass', '기분 바꾸기', moodSheet) : null]
-    : c.fixed && !busy ? [h('h2', null, '여기까지예요'), h('p', null, '‘' + ctxName(c) + '’을 다 들었어요.'), btn('glass', '이어서 더 듣기', () => { delete c.fixed; pump(); })]
+    : c.fixed && !busy ? [h('h2', null, '여기까지예요'), h('p', null, '‘' + ctxName(c) + '’을 다 들었어요.'), btn('glass', '이어서 더 듣기', () => { delete c.fixed; feed.byHand = true; pump(); })]
     : [h('span', { class: 'spin' }), h('h2', null, feed.list.length ? '다음 곡을 고르는 중이에요' : '첫 곡을 고르는 중이에요'), h('p', null, feed.list.length ? '곧 이어져요.' : '10초쯤 걸려요. 위로 밀면 다음 곡, 마음에 들면 붙잡기예요.')];
   box.replaceChildren(...kids.filter(Boolean));
 }
@@ -646,9 +672,9 @@ addEventListener('keydown', (e) => {
 
 function heartPaint(c) { if (c.heart) { const on = liked(c.tr.id) || c.hot; c.heart.className = on ? 'on' : ''; c.heart.setAttribute('aria-pressed', String(!!on)); } }
 function hold(c) {
-  const tr = c.tr, ctx = feed.ctx; c.hot = true; heartPaint(c); feed.auto = 0;
+  const tr = c.tr, ctx = feed.ctx, had = liked(tr.id); let put = ''; c.hot = true;   // had = 전부터 좋아요, put = 이번에 들어간 앨범(빼기는 이번에 넣은 것만) heartPaint(c); feed.auto = 0;
   const say = h('span', null, '담는 중이에요');
-  const undo = btn('pill', '빼기', async () => { undo.disabled = true; await busy; const id = me.album && me.album.id; const r = await like(tr, false); if (!r.ok) { undo.disabled = false; return toast(errMsg(r.error)); } heartPaint(c); if (id) { const e = await api('musicAlbumEdit', { id, remove: tr.id }); lib.albums = lib.album = null; if (!e.ok && e.error !== 'not_found') { undo.disabled = false; return toast('좋아요만 뺐어요. 앨범은 ' + errMsg(e.error)); } if (e.album) me.album = e.album; } feed.kept = feed.kept.filter(x => x !== line(tr)); heartPaint(c); feedTop(); closeSheet(); toast('뺐어요'); });
+  const undo = btn('pill', had ? '좋아요 빼기' : '빼기', async () => { undo.disabled = true; await busy; const id = put; const r = await like(tr, false); if (!r.ok) { undo.disabled = false; return toast(errMsg(r.error)); } heartPaint(c); if (id) { const e = await api('musicAlbumEdit', { id, remove: tr.id }); lib.albums = lib.album = null; if (!e.ok && e.error !== 'not_found') { undo.disabled = false; return toast('좋아요만 뺐어요. 앨범은 ' + errMsg(e.error)); } if (e.album && me.album && me.album.id === id) me.album = e.album; } feed.kept = feed.kept.filter(x => x !== line(tr)); heartPaint(c); feedTop(); closeSheet(); toast('뺐어요'); });
   const inp = h('input', { maxlength: '200', placeholder: '직접 말하기: 기타만 나오는 걸로', 'aria-label': '이 곡에서 어디로 갈지 직접 말하기', enterkeyhint: 'send' });
   const ask = () => { const v = tidy(inp.value); if (v) branch(tr, '', v); else inp.focus(); };
   inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) ask(); };
@@ -657,31 +683,33 @@ function hold(c) {
     h('div', { class: 'say' }, [inp, btn('', ico('up'), ask, { 'aria-label': '보내기' })]), h('p', { class: 'muted ctr' }, '그냥 위로 넘기면 하던 대로 이어져요')], tr.t);
   const busy = (async () => {
     const [l, a] = await Promise.all([liked(tr.id) ? { ok: true } : like(tr, true), collect([tr], ctx)]);
-    c.hot = false; heartPaint(c);
+    c.hot = false; heartPaint(c); if (a.ok && a.added) put = a.album.id;
     if (l.ok) { feed.passed = feed.passed.filter(x => x !== line(tr)); if (!feed.kept.includes(line(tr))) feed.kept = [line(tr)].concat(feed.kept).slice(0, 10); }
     say.textContent = l.ok && a.ok ? '좋아요와 ‘' + a.album.name + '’에 담았어요' : l.ok ? '좋아요에 담았어요. 앨범은 ' + errMsg(a.error) : errMsg(l.error);
   })();
 }
 async function stopArtist(tr) {
   const r = await api('musicEvent', { kind: 'dislike', track: tr }); if (!r.ok) { toast(errMsg(r.error)); return false; }
-  Object.assign(me, r); toast(tr.a + ' 노래는 한동안 빼고 골라요', '되돌리기', async () => { const b = await api('musicEvent', { kind: 'undislike', track: tr }); if (b.ok) { Object.assign(me, b); toast('다시 추천에 넣었어요'); } });
+  Object.assign(me, r);
+  const at = feed.idx - (tab === 'feed' ? 0 : 1);   // 줄에 이미 올라온 그 가수 곡도 뺀다. 지금 보고 있는 칸만 지우지 않고 넘긴다(drop)
+  feed.list.filter((x, i) => i > at && noArtist(x.tr.a)).forEach(x => { x.el.remove(); feed.list.splice(feed.list.indexOf(x), 1); });
+  feed.later = feed.later.filter(x => !noArtist(x.tr ? x.tr.a : x.artist)); feedSave();
+  toast(tr.a + ' 노래는 한동안 빼고 골라요', '되돌리기', async () => { const b = await api('musicEvent', { kind: 'undislike', track: tr }); if (b.ok) { Object.assign(me, b); toast('다시 추천에 넣었어요'); } });
   return true;
 }
 async function drop(c) {
   if (!(await stopArtist(c.tr))) return;
   heartPaint(c);
-  const at = feed.list.indexOf(c), gone = feed.list.filter((x, i) => i > Math.max(at, feed.idx) && noArtist(x.tr.a));   // 응답을 기다리는 사이 넘겼을 수 있어, 보고 있는 칸은 지우지 않고 넘긴다
-  gone.forEach(x => { x.el.remove(); feed.list.splice(feed.list.indexOf(x), 1); });
   const seeing = feed.list[feed.idx]; if (seeing && noArtist(seeing.tr.a)) go(1); pump();
 }
 function moodSheet() {
-  const c = feed.ctx, pick = (ctx) => { closeSheet(); if (seedOf(ctx) === seedOf(c) && !c.name) return; feedStart(ctx); };
+  const c = feed.ctx, pick = (ctx) => { closeSheet(); if (seedOf(ctx) === seedOf(c) && !c.name) return; turn(ctx); };
   const inp = h('input', { maxlength: '200', placeholder: '예: 비 오는 날 창밖 보면서', 'aria-label': '듣고 싶은 걸 직접 적기', enterkeyhint: 'go' });
   const ask = () => { const v = tidy(inp.value); if (v) pick({ text: v }); else inp.focus(); };
   inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) ask(); };
   openSheet([h('h3', null, '지금 어떤 노래가 좋아요?'), h('div', { class: 'pills' }, [btn('pill', '내 취향대로', () => pick({}), { 'aria-pressed': String(!c.mood && !c.text && !c.name) })].concat(Object.entries(MOODS).map(([k, v]) => btn('pill', v, () => pick({ mood: k }), { 'aria-pressed': String(c.mood === k && !c.text && !c.name) })))),
     h('div', { class: 'say', style: 'margin-top:14px' }, [inp, btn('', ico('up'), ask, { 'aria-label': '이걸로 듣기' })]),
-    h('p', { class: 'muted ctr' }, '바꾸면 새로 골라요.' + (me.left != null ? ' 오늘 ' + me.left + '번 더 받을 수 있어요' : ''))], '기분 바꾸기');
+    h('p', { class: 'muted ctr' }, me.left === 0 ? '오늘 횟수를 다 썼어요. 바꾸면 집 PC 가 골라서 더 걸려요. 듣던 곡은 그대로 이어져요' : '바꾸면 새로 골라요.' + (me.left != null ? ' 오늘 ' + me.left + '번 더 받을 수 있어요' : ''))], '기분 바꾸기');
 }
 
 /* ── 아래에서 올라오는 창 ── 휴대폰 뒤로 가기로도 닫힌다 */
@@ -840,7 +868,8 @@ function nameSheet(a) {
   const del = btn('del', [ico('x'), '앨범 지우기'], async () => {
     if (!del.dataset.sure) { del.dataset.sure = '1'; del.lastChild.textContent = '한 번 더 누르면 지워요(좋아요는 남아요)'; return; }
     del.disabled = true; const r = await api('musicAlbumEdit', { id: a.id, del: true }); if (!r.ok) { del.disabled = false; return toast(errMsg(r.error)); }
-    me.album = r.now || null; lib.albums = null; lib.id = ''; popSkip += 1; closeSheet(true); history.go(-2); render(); toast('앨범을 지웠어요'); });
+    me.album = r.now || null; lib.albums = null; const open = !$('sheet').hidden, here = lib.id === a.id;   // 기다리는 사이 창을 닫았거나 나갔으면 그만큼만 뒤로(사이트 밖으로 튕기지 않게)
+    if (here) { lib.id = lib.from = ''; popSkip++; if (open) closeSheet(true); history.go(open ? -2 : -1); } render(); toast('앨범을 지웠어요'); });
   openSheet([h('h3', null, '앨범 이름'), inp, h('div', { class: 'two' }, btn('bt pr', '저장', save)), h('div', { class: 'menu', style: 'margin-top:8px' }, del)], '이름 바꾸기'); inp.focus();
 }
 function likesView() {
@@ -1056,7 +1085,9 @@ function sonnetSoon() {   // 좋아요가 5곡 단위로 차면 서버가 조용
 async function logout() { const t = auth && auth.token; stopAudio(); setAuth(null); render(); if (t) await api('musicLogout', { token: t }); toast('로그아웃했어요'); }
 async function boot() {
   await ssoFromHash();
-  feedLoad(); render();
+  feedLoad(); const q = askLive(), qc = q && q.ctx && typeof q.ctx === 'object' && !askIs(q, feed.ctx) ? q.ctx : null;   // 기분을 막 바꾸고 새로 고쳤으면 그 기분으로 이어 감
+  if (qc && !feed.later.length) feed.ctx = qc;
+  render(); if (qc && feed.later.length + feed.list.length) turn(qc, true);
   if (!auth) return;
   if (!(await loadMe())) { if (auth) { toast(errMsg(me.err)); if (tab === 'lib') render(); } return; }
   if (tab === 'feed') { feedTop(); feed.list.forEach(heartPaint); } else render();

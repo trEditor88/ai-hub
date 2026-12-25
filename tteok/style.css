@@ -1,0 +1,79 @@
+@font-face{font-family:Bagel;src:url(font/bagel.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Plex;src:url(font/plex.woff2) format("woff2");font-weight:600;font-display:swap}
+:root{color-scheme:light dark;
+  --wall:#dfe9f6;--floor:#f4e0b9;--ink:#1b2f55;--soft:#44587f;--slot:#8fa5c8;
+  --blue:#0066cc;--blue-deep:#004a99;--paper:#fffdf6;--red:#c5283d}
+@media(prefers-color-scheme:dark){:root{--wall:#16243f;--floor:#33415f;--ink:#f3f6fc;--soft:#b9c8e4;--slot:#5d74a0;--blue:#1c74d8;--blue-deep:#0b3f80}}
+*{box-sizing:border-box;margin:0;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{background:var(--floor);color:var(--ink);font:600 16px/1.4 Plex,system-ui,sans-serif;word-break:keep-all;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;touch-action:manipulation}
+#app{height:100%;height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;background:linear-gradient(var(--wall) 0 0)}
+#top,#wall,#rank,#bot{width:100%;max-width:480px;margin-inline:auto;padding-inline:16px}
+#top{grid-row:1;display:flex;align-items:flex-start;gap:8px;padding-top:max(12px,env(safe-area-inset-top));min-height:92px}
+#head{flex:1}
+h1{font:400 46px/1.05 Bagel,Plex,sans-serif}
+#sub{color:var(--soft);margin-top:4px;text-wrap:balance}
+#sub b{color:var(--ink)}
+body[data-s=home] h1{font-size:clamp(46px,15vw,64px)}
+body[data-s=play] h1{font-size:54px;font-variant-numeric:tabular-nums}
+h1.bump{animation:bump .22s ease-out}
+@keyframes bump{40%{transform:scale(1.09)}}
+#head h1{transform-origin:0 80%}
+.icon{flex:none;width:44px;height:44px;margin:0 -8px 0 0;padding:10px;border:0;border-radius:50%;background:none;color:var(--soft);cursor:pointer}
+.icon svg{width:24px;height:24px;display:block;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.icon .off,.icon[aria-pressed=true] .on{display:none}.icon[aria-pressed=true] .off{display:inline}
+
+/* 잔소리 벽: 여섯 칸 */
+#wall{list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding-top:8px}
+#wall li{height:38px;border-radius:19px;border:2px dashed var(--slot);display:flex;align-items:center;justify-content:center;font-size:15px;line-height:1.1;white-space:nowrap;letter-spacing:-.02em}
+#wall li.full{border:3px solid #1b2f55;background:var(--paper);color:#1b2f55}
+#wall li.new{animation:pop .28s cubic-bezier(.3,1.6,.6,1)}
+#wall li.hot{animation:sway .5s ease-in-out infinite alternate}
+#wall li.dup{background:var(--red);color:#fff;border-color:var(--red);animation:shake .09s linear infinite alternate}
+@keyframes pop{from{transform:scale(.6)}}
+@keyframes sway{from{transform:rotate(-.8deg)}to{transform:rotate(.8deg)}}
+@keyframes shake{from{transform:translateX(-4px)}to{transform:translateX(4px)}}
+
+/* 어른 순서 */
+#rank{list-style:none;display:grid;gap:6px;padding-top:8px}
+#rank li{display:grid;grid-template-columns:1.6em minmax(0,1fr) auto auto;align-items:center;gap:8px;min-height:40px;padding:4px 14px;border-radius:12px;background:var(--paper);color:#1b2f55}
+#rank li b{font:400 22px/1 Bagel,Plex,sans-serif}
+#rank li small{font-size:14px;color:#44587f}
+#rank li.me{background:var(--blue);color:#fff}#rank li.me small{color:#e3eefb}
+#rank li.gap{min-height:0;padding:0;background:none;color:var(--soft);display:block;text-align:center;line-height:.8}
+
+#wall,#rank{grid-row:2}
+#stage{grid-row:3;position:relative;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+#say{position:absolute;left:50%;top:4px;transform:translateX(-50%);max-width:min(92%,420px);padding:10px 18px;border:3px solid #1b2f55;border-radius:22px;background:var(--paper);color:#1b2f55;font:400 24px/1.2 Bagel,Plex,sans-serif;text-align:center;white-space:nowrap;animation:say .2s cubic-bezier(.3,1.7,.6,1)}
+#say.bad{background:var(--red);border-color:var(--red);color:#fff}
+@keyframes say{from{transform:translateX(-50%) scale(.7)}}
+
+#bot{grid-row:4;background:var(--floor);box-shadow:0 0 0 100vmax var(--floor);clip-path:inset(0 -100vmax);padding-block:4px max(14px,env(safe-area-inset-bottom));display:grid;gap:10px}
+#hint{min-height:2.8em;display:grid;place-items:center;text-align:center;text-wrap:balance}
+#hint:empty{min-height:0}
+.btn{width:100%;min-height:60px;border:0;border-radius:18px;padding:8px 16px;background:var(--blue);color:#fff;font:400 25px/1.1 Bagel,Plex,sans-serif;box-shadow:0 5px 0 var(--blue-deep);cursor:pointer;touch-action:manipulation}
+.btn small{font:600 16px/1 Plex,sans-serif;margin-left:8px}
+.btn:active{transform:translateY(4px);box-shadow:0 1px 0 var(--blue-deep)}
+.btn.sub{min-height:50px;font-size:19px;background:var(--paper);color:#1b2f55;box-shadow:0 4px 0 #a9b6cc}
+.btn.sub:active{transform:translateY(3px);box-shadow:0 1px 0 #a9b6cc}
+.btn:disabled{opacity:.45}
+button:focus-visible,input:focus-visible{outline:3px solid #0071e3;outline-offset:3px}
+#more{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
+#more:empty{display:none}
+
+dialog{width:min(360px,calc(100vw - 32px));margin:auto;border:0;border-radius:22px;padding:22px;background:var(--paper);color:#1b2f55}
+dialog[open]{display:grid;gap:12px}
+dialog::backdrop{background:#0b1730b3}
+dialog h2{font:400 26px/1.1 Bagel,Plex,sans-serif}
+dialog p{-webkit-user-select:text;user-select:text;overflow-wrap:anywhere}
+dialog label{margin-bottom:-8px}
+dialog input{width:100%;height:50px;border:2px solid #8fa5c8;border-radius:12px;padding:0 14px;background:#fff;color:#1b2f55;font:600 18px Plex,system-ui,sans-serif}
+
+@media(max-height:640px){#top{min-height:74px}h1,body[data-s=home] h1{font-size:40px}body[data-s=play] h1{font-size:42px}#wall li{height:32px;font-size:14px}#hint{min-height:1.4em}.btn{min-height:52px;font-size:22px}.btn.sub{min-height:46px}#rank li{min-height:34px}}
+@media(max-height:480px) and (orientation:landscape){
+  #app{grid-template:"t s" auto "w s" auto "b s" 1fr/minmax(0,1fr) minmax(0,1fr)}
+  #top{grid-area:t;min-height:0}#wall,#rank{grid-area:w}#stage{grid-area:s}#bot{grid-area:b;align-content:end;box-shadow:none;background:none;clip-path:none}
+  #wall{grid-template-columns:repeat(3,minmax(0,1fr))}#wall li{font-size:12px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}

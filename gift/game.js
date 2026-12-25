@@ -1,5 +1,6 @@
-import { sock, coal, coalIn, GOODS, eyeMark } from './art.js?v=1';
-import * as R from './rules.js?v=1';
+import { GOODS } from './art.js?v=2';
+import { load, paint, rope, artSock, coal, eye } from './paint.js?v=2';
+import * as R from './rules.js?v=2';
 
 const $ = s => document.querySelector(s);
 const body = document.body, head = $('#head'), stage = $('#stage'), foot = $('#foot');
@@ -56,17 +57,19 @@ function layout(n) {
   return { w, pos, ropes, mw: W / Math.max(...rows) - 4 };
 }
 let relay = null; // 화면 크기가 바뀌면 다시 거는 함수
-addEventListener('resize', () => relay?.());
+addEventListener('resize', () => { relay?.(); paint(); });
 
 /** opts: at 자리별 양말, who 자리 이름, on 켜진 자리, santa, marks 양말별 봤다 표시, pick(자리) */
 function hang(o) {
   relay = () => hang(o);
   const L = layout(o.at.length);
-  stage.innerHTML = `<svg class="rope">${L.ropes.map(d => `<path d="${d}"/>`).join('')}</svg>` + o.at.map((b, s) => {
+  stage.innerHTML = '<canvas class="rope" aria-hidden="true"></canvas>' + o.at.map((b, s) => {
     const p = L.pos[s], pick = o.pick && !(o.not === s), tag = pick ? 'button' : 'div';
-    return `<${tag} class="sock${pick && o.wig ? ' pick' : ''}${o.wig && o.not === s ? ' dim' : ''}" data-seat="${s}" data-box="${b}" ${pick ? `aria-label="${esc(o.label ? o.label(s) : o.who[s] + ' 양말')}"` : ''} style="--x:${p.x}px;--y:${p.y}px;--w:${L.w}px;--d:${-(b * 1.3) % 5}s"><span>${sock(b, o.inside?.(s) || '')}${o.marks?.has(b) ? `<span class="badge">${eyeMark}</span>` : ''}</span></${tag}>`;
-  }).join('') + o.who.map((n, s) => `<div class="name${o.on === s ? ' on' : ''}" data-seat="${s}" style="--x:${L.pos[s].cx}px;--y:${L.pos[s].name}px;--mw:${L.mw}px">${o.santa === s ? '<b>산타</b>' : ''}<i>${esc(n)}</i></div>`).join('');
+    return `<${tag} class="sock${pick && o.wig ? ' pick' : ''}${o.wig && o.not === s ? ' dim' : ''}" data-seat="${s}" data-box="${b}" ${pick ? `aria-label="${esc(o.label ? o.label(s) : o.who[s] + ' 양말')}"` : ''} style="--x:${p.x}px;--y:${p.y}px;--w:${L.w}px;--d:${-(b * 1.3) % 5}s"><span>${artSock(b, o.inside?.(s))}${o.marks?.has(b) ? `<span class="badge">${eye}</span>` : ''}</span></${tag}>`;
+  }).join('') + o.who.map((n, s) => `<div class="name${o.on === s ? ' on' : ''}" ${o.on === s ? 'data-plate="cream" data-ink="#C9362C"' : ''} data-seat="${s}" style="--x:${L.pos[s].cx}px;--y:${L.pos[s].name}px;--mw:${L.mw}px">${o.santa === s ? '<b data-plate="green" data-r="6">산타</b>' : ''}<i>${esc(n)}</i></div>`).join('');
   if (o.pick) stage.querySelectorAll('button.sock').forEach(b => { b.onclick = () => o.pick(+b.dataset.seat); });
+  rope(stage.querySelector('.rope'), stage.clientWidth, stage.clientHeight, L.ropes);
+  paint(stage);
   return L;
 }
 const sockAt = s => stage.querySelector(`.sock[data-seat="${s}"]`);
@@ -75,19 +78,20 @@ function show(at, title, sub, buttons = []) {
   body.dataset.at = at; relay = null;
   head.innerHTML = title ? `<h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}` : '';
   stage.innerHTML = '';
-  setButtons(buttons);
+  setButtons(buttons); paint(head);
   $('#round').textContent = r && at !== 'home' ? `${round + 1} / ${total}판` : '';
 }
 function setButtons(list) {
   foot.innerHTML = '';
-  for (const [label, fn, cls, off] of list) { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.disabled = !!off; b.onclick = () => { snd.tap(); fn(); }; foot.append(b); }
+  for (const [label, fn, cls, off] of list) { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; const at = body.dataset.at; b.dataset.plate = at === 'boom' ? 'red' : cls ? 'green' : 'cream'; if (b.dataset.plate === 'cream') b.dataset.ink = '#C9362C'; b.disabled = !!off; b.onclick = () => { snd.tap(); fn(); }; foot.append(b); }
+  paint(foot);
 }
 
 /* 첫 화면 */
 function home() {
   r = null; run++; lock?.release?.().catch(() => {}); lock = null;
   show('home');
-  head.innerHTML = `<h1>눈치 선물</h1><p id="hint"></p><form id="add"><input id="nm" maxlength="8" placeholder="이름" aria-label="이름" autocomplete="off" enterkeyhint="done"><button>걸기</button></form>`;
+  head.innerHTML = `<h1>눈치 선물</h1><p id="hint"></p><form id="add"><label data-plate="field"><input id="nm" maxlength="8" placeholder="이름" aria-label="이름" autocomplete="off" enterkeyhint="done"></label><button data-plate="green">걸기</button></form>`;
   const nm = $('#nm');
   $('#add').onsubmit = e => {
     e.preventDefault();
@@ -102,10 +106,10 @@ function home() {
     const n = names.length;
     hint(n === 0 ? '한 명이 양말에 꽝을 숨겨. 나머지는 눈치껏 떠넘겨' : n < R.MIN ? `${R.MIN - n}명 더 걸면 시작` : '양말을 누르면 빠져');
     if (n) hang({ at: names.map((_, i) => i), who: names, pick: s => { names.splice(s, 1); store.set('names', names); snd.tap(); draw(); }, label: s => names[s] + ' 빼기' });
-    else { relay = null; stage.innerHTML = `<svg class="rope">${layout(1).ropes.map(d => `<path d="${d}"/>`).join('')}</svg>`; }
+    else { relay = draw; stage.innerHTML = '<canvas class="rope" aria-hidden="true"></canvas>'; rope(stage.firstChild, stage.clientWidth, stage.clientHeight, layout(1).ropes); }
     setButtons([['시작', start, '', n < R.MIN]]);
   };
-  draw();
+  draw(); paint();
 }
 
 function start() {
@@ -132,7 +136,7 @@ function hideScreen() {
   const mix = shuffle(names.map((_, i) => i));
   let sel = -1;
   const draw = () => {
-    hang({ at: mix, who: mix.map(i => names[i]), on: sel, santa: mix.indexOf(r.santa), pick: s => { sel = s; draw(); }, inside: s => s === sel ? coalIn : '' });
+    hang({ at: mix, who: mix.map(i => names[i]), on: sel, santa: mix.indexOf(r.santa), pick: s => { sel = s; draw(); }, inside: s => s === sel ? 'bad' : undefined });
     relay = draw;
     if (sel >= 0) sockAt(sel).classList.add('out');
     head.querySelector('p').textContent = sel < 0 ? '여긴 자리가 섞여 있어. 손 위치로는 못 맞혀' : mix[sel] === r.santa ? '네 양말이야. 네가 열면 꽝 2개' : `${names[mix[sel]]} 양말에 숨겼어`;
@@ -175,7 +179,8 @@ async function doSwap(p, s) {
 function peekScreen() {
   const p = R.actor(r), bad = R.isBad(r, p), box = r.at[p];
   show('peek', `${names[p]}만 봐`, '손으로 가리고 양말을 꾹 눌러');
-  stage.innerHTML = `<button id="hold" aria-label="누르고 있는 동안 양말 속 보기">${sock(box, bad ? coalIn : GOODS[goods[box]])}<small></small></button>`;
+  stage.innerHTML = `<button id="hold" aria-label="누르고 있는 동안 양말 속 보기">${artSock(box, bad ? 'bad' : goods[box])}<small></small></button>`;
+  paint(stage);
   const h = $('#hold'), t = h.querySelector('small');
   let seen = false;
   const fin = off => setButtons([['다 봤어', () => { R.peek(r); table(`${R.eun(names[p])} 자기 거 봤어. 표정 잘 봐`); }, '', off]]);
@@ -198,7 +203,7 @@ async function open() {
   const id = run, L = R.loser(r), n = names.length;
   const order = shuffle(names.map((_, i) => i).filter(i => i !== L));
   show('open', '하나씩 연다');
-  board({ inside: s => s === L ? coalIn : GOODS[goods[r.at[s]]] });
+  board({ inside: s => s === L ? 'bad' : goods[r.at[s]] });
   relay = null; // 여기서 다시 걸면 열린 양말이 닫힌다
   await wait(500);
   for (let k = 0; k < order.length; k++) {
@@ -218,14 +223,15 @@ async function open() {
     await wait(n > 5 ? 650 : 850);
   }
 }
-const tally = () => `<div class="tally">${names.map((x, i) => score[i] ? `<span>${esc(x)}${coal.repeat(Math.min(score[i], 5))}${score[i] > 5 ? score[i] : ''}</span>` : '').join('')}</div>`;
+const tally = () => `<div class="tally" data-ink="#231A18">${names.map((x, i) => score[i] ? `<span>${esc(x)}${coal.repeat(Math.min(score[i], 5))}${score[i] > 5 ? score[i] : ''}</span>` : '').join('')}</div>`;
 function boom() {
   const L = R.loser(r), c = R.cost(r);
   score[L] += c; if (L !== r.santa) fooled[r.santa]++;
   snd.boom(); try { navigator.vibrate?.([60, 40, 260]); } catch { /* 없어도 됨 */ }
   const end = round + 1 >= total;
   show('boom', '', '', [[end ? '결과 보기' : '다음 판', () => { round++; end ? finish() : nextRound(); }]]);
-  stage.innerHTML = `<div class="boom"><div class="big">꽝</div><div class="who"><div class="out">${sock(r.at[L], coalIn)}</div></div><h1>${esc(names[L])}</h1><p>${esc(R.story(r, names))}</p>${tally()}</div>`;
+  stage.innerHTML = `<div class="boom"><div class="big" data-ink="#C9362C">꽝</div><div class="who"><div class="out">${artSock(r.at[L], 'bad')}</div></div><h1 data-ink="#231A18">${esc(names[L])}</h1><p data-ink="#231A18">${esc(R.story(r, names))}</p>${tally()}</div>`;
+  paint(stage); stage.querySelector('.boom').classList.add('go'); // 칠한 다음에 움직여야 글자 자리가 맞다
 }
 
 /* 끝 */
@@ -236,7 +242,8 @@ function finish() {
   const title = worst.length === names.length ? '다 같이 꽝' : `오늘의 꽝 ${worst.length < 3 ? worst.join(', ') : worst.length + '명'}`;
   round = total - 1;
   show('end', title, fm && liar.length === 1 ? `제일 잘 숨긴 산타는 ${liar[0]}` : '', [['한 번 더', start], ['사람 바꾸기', home, 'two']]);
-  stage.innerHTML = `<ul class="end">${list.map(({ x, i }) => `<li class="${score[i] === max ? 'last' : ''}"><span class="sk">${sock(i)}</span><i>${esc(x)}</i><b>${score[i] ? (score[i] > 5 ? coal + '×' + score[i] : coal.repeat(score[i])) : '없음'}</b></li>`).join('')}</ul>`;
+  stage.innerHTML = `<ul class="end">${list.map(({ x, i }) => `<li class="${score[i] === max ? 'last' : ''}"><span class="sk">${artSock(i)}</span><i>${esc(x)}</i><b>${score[i] ? (score[i] > 5 ? coal + '×' + score[i] : coal.repeat(score[i])) : '없음'}</b></li>`).join('')}</ul>`;
+  paint(stage);
   $('#round').textContent = '';
 }
 
@@ -246,4 +253,4 @@ $('#quit').onclick = () => { // 실수로 눌러도 안 끝나게 두 번
   if (quitT) { clearTimeout(quitT); quitT = 0; q.textContent = '그만'; return home(); }
   q.textContent = '한 번 더 누르면 끝'; quitT = setTimeout(() => { quitT = 0; q.textContent = '그만'; }, 2200);
 };
-home();
+load().then(home);

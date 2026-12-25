@@ -1,4 +1,5 @@
-// 떡국 한 살: 그림. 전부 SVG 글자로 그려 캔버스에 굽는다(삼성 인터넷 어두운 화면이 SVG 색을 뒤집지 못하게).
+// 떡국 한 살: 그림. SVG 글자로 적되 브라우저의 SVG 그리기는 쓰지 않고, 읽어서 캔버스 선으로 직접 긋는다.
+// 까닭: 삼성 인터넷 강제 다크가 SVG 를 그림(Image)으로 불러도 색을 뒤집어 떡이 까매졌다(2026-12-25 폰 캡처).
 // 규칙: 평면 색 두세 개, 굵은 남색 테두리, 점 눈. 이빨·입술·눈꺼풀·입체 음영 금지.
 (function (root) {
   'use strict';
@@ -73,21 +74,41 @@
   const table = () => p('M14 14H226Q234 14 234 24Q234 34 226 34H14Q6 34 6 24Q6 14 14 14Z', '#c98a4b') + p('M36 34Q30 56 40 70M204 34Q210 56 200 70M36 34h168', 'none', 9);
   const cushion = () => p('M10 24Q10 8 30 8H190Q210 8 210 24Q210 38 190 38H30Q10 38 10 24Z', B) + p('M40 23h140', 'none', 4);
 
+  // SVG 글자 → 캔버스. 여기서 쓰는 g·path·ellipse·circle 과 translate·scale·rotate 만 안다
+  function trace(x, node) {
+    x.save();
+    for (const [, f, v] of (node.getAttribute('transform') || '').matchAll(/(\w+)\(([^)]*)\)/g)) {
+      const a = v.trim().split(/[\s,]+/).map(Number);
+      if (f === 'translate') x.translate(a[0], a[1] || 0);
+      else if (f === 'scale') x.scale(a[0], a[1] ?? a[0]);
+      else if (f === 'rotate') { x.translate(a[1] || 0, a[2] || 0); x.rotate(a[0] * Math.PI / 180); x.translate(-a[1] || 0, -a[2] || 0) }
+    }
+    const n = k => +node.getAttribute(k), t = node.tagName; let path = null;
+    if (t === 'path') path = new Path2D(node.getAttribute('d'));
+    else if (t === 'ellipse') { path = new Path2D(); path.ellipse(n('cx'), n('cy'), n('rx'), n('ry'), 0, 0, Math.PI * 2) }
+    else if (t === 'circle') { path = new Path2D(); path.arc(n('cx'), n('cy'), n('r'), 0, Math.PI * 2) }
+    if (path) {
+      const f = node.getAttribute('fill'), k = node.getAttribute('stroke');
+      if (f && f !== 'none') { x.fillStyle = f; x.fill(path) }
+      if (k) { x.strokeStyle = k; x.lineWidth = n('stroke-width'); x.lineCap = node.getAttribute('stroke-linecap') || 'butt'; x.lineJoin = node.getAttribute('stroke-linejoin') || 'miter'; x.stroke(path) }
+    }
+    for (const c of node.children) trace(x, c);
+    x.restore();
+  }
   // 굽기: 이름마다 한 번
   const cache = new Map();
   function sprite(key, w, h, svg, scale) {
     const k = key + '@' + scale;
     if (!cache.has(k)) {
       const c = document.createElement('canvas'); c.width = Math.ceil(w * scale); c.height = Math.ceil(h * scale);
-      const e = { c, w, h, ok: false }; cache.set(k, e);
-      const im = new Image(); im.onload = () => { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); e.ok = true };
-      im.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${w} ${h}">${svg}</svg>`);
+      const x = c.getContext('2d'); x.scale(scale, scale);
+      trace(x, new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`, 'image/svg+xml').documentElement);
+      cache.set(k, { c, w, h });
     }
     return cache.get(k);
   }
   // 문에 비치는 그림자: 손님 그림을 한 색으로
   function shade(src, color) {
-    if (!src.ok) return null;
     if (!src.shade || src.shadeColor !== color) {
       const c = document.createElement('canvas'); c.width = src.c.width; c.height = src.c.height;
       const x = c.getContext('2d'); x.drawImage(src.c, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = color; x.fillRect(0, 0, c.width, c.height);

@@ -1,7 +1,7 @@
 // 떡국 한 살: 화면과 진행. 규칙은 rule.js, 그림은 art.js
 (() => {
   'use strict';
-  const T = window.TTEOK, A = window.ART, rng = Math.random;
+  const T = window.TTEOK, A = window.ART, INK = window.INK, rng = Math.random;
   const $ = id => document.getElementById(id);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -30,15 +30,19 @@
   // ── 장면 ──
   const cv = $('cv'), cx = cv.getContext('2d');
   const S = { mode: 'home', hero: { age: 0, mood: 'idle', squash: 0, bow: 0 }, elder: null, guest: null, shadow: null, shadowIn: 0, door: 0, lift: 0, full: 1, bowls: 0, flip: 0, shake: 0, bits: [], tableOn: true };
-  let VW = 360, VH = 300, K = 1, ox = 0, oy = 0, dpr = 1, spr = 1, night = false;
+  let VW = 360, VH = 300, K = 1, ox = 0, oy = 0, dpr = 1, spr = 1, night = false, wide = false, box = { left: 0, top: 0, width: 1, height: 1, bottom: 1 };
   const nightQ = matchMedia('(prefers-color-scheme: dark)');
-  function fit() {
-    const r = cv.getBoundingClientRect(); dpr = Math.min(3, window.devicePixelRatio || 1);
-    cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
-    K = Math.min(r.width / VW, r.height / VH, 1.6) * dpr; ox = (cv.width - VW * K) / 2; oy = cv.height - VH * K;
-    spr = Math.max(.5, Math.round(K * .75 * 4) / 4); night = nightQ.matches; // 그림은 화면에서 제일 큰 0.75배에 맞춰 굽는다
+  const stageEl = $('stage'), appEl = $('app');
+  function fit() { // 캔버스는 화면 전체, 장면은 그 안의 #stage 자리
+    const w = innerWidth, h = innerHeight; dpr = Math.min(3, window.devicePixelRatio || 1);
+    const W = Math.round(w * dpr), H = Math.round(h * dpr); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
+    box = stageEl.getBoundingClientRect(); wide = box.top < 10; // 가로로 눕힌 폰: 장면이 오른쪽 반
+    K = Math.min(box.width / VW, box.height / VH, 1.6) * dpr; ox = box.left * dpr + (box.width * dpr - VW * K) / 2; oy = box.bottom * dpr - VH * K;
+    spr = Math.max(.5, Math.round(K * .75 * 4) / 4);
+    if (night !== nightQ.matches) { night = nightQ.matches; INK.theme(night); ui.dirty(); dlg.dirty() }
   }
-  new ResizeObserver(fit).observe(cv); nightQ.addEventListener('change', fit);
+  const ui = INK.layer(appEl), dlg = INK.layer($('sheet')), dcv = $('dcv');
+  new ResizeObserver(fit).observe(stageEl); nightQ.addEventListener('change', fit); addEventListener('resize', fit);
 
   const ease = t => 1 - (1 - t) ** 3, tweens = new Set();
   function tw(o, k, to, ms) {
@@ -46,7 +50,7 @@
     return new Promise(done => { const from = o[k], t0 = performance.now(); const f = now => { const t = Math.min(1, (now - t0) / ms); o[k] = from + (to - from) * ease(t); if (t >= 1) { tweens.delete(f); done() } }; tweens.add(f) });
   }
   function put(e, x, y, s, rot = 0, sy = 1, img) { // (x,y) = 발끝 가운데
-    if (!e.ok) return; cx.save(); cx.translate(x, y); cx.rotate(rot); cx.scale(s, s * sy); cx.drawImage(img || e.c, -e.w / 2, -e.h, e.w, e.h); cx.restore();
+    cx.save(); cx.translate(x, y); cx.rotate(rot); cx.scale(s, s * sy); cx.drawImage(img || e.c, -e.w / 2, -e.h, e.w, e.h); cx.restore();
   }
   const FLOOR = 214;
   const TOWERS = [[24, 246], [60, 262], [24, 288], [206, 262], [242, 256], [278, 262], [314, 256], [224, 290], [262, 292], [300, 290]];
@@ -96,10 +100,11 @@
   const FAMILY = [[45, 72, 212], [66, 182, 206], [27, 290, 212], [14, 66, 278], [92, 184, 282], [3, 292, 278]], LINE = FAMILY.map(f => f[0]);
   function scene(now) {
     for (const f of [...tweens]) f(now);
-    cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, cv.width, cv.height);
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.fillStyle = INK.pal.wall; cx.fillRect(0, 0, cv.width, cv.height);
+    cx.save(); if (wide) { cx.beginPath(); cx.rect(box.left * dpr, 0, cv.width, cv.height); cx.clip() }
     const sx = S.shake && !still ? (Math.random() - .5) * S.shake : 0;
     cx.setTransform(K, 0, 0, K, ox + sx * K, oy + sx * K * .6);
-    cx.fillStyle = getFloor(); cx.fillRect(-2000, FLOOR, 4000, 600);
+    cx.fillStyle = INK.pal.floor; cx.fillRect(-2000, FLOOR, 4000, 1600);
     cx.fillStyle = A.C.L; cx.fillRect(-2000, FLOOR - 2, 4000, 4);
     if (S.mode === 'home') {
       FAMILY.forEach(([a, x, y], i) => { const t = still ? 0 : Math.max(0, Math.sin(now / 300 - i * 1.1)); drawHero({ age: a, mood: i === Math.floor(now / 1100) % 6 ? 'happy' : 'idle', squash: 0, bow: 0 }, x, y - t * 6, .6, now, i) });
@@ -123,11 +128,17 @@
       for (const b of S.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 620 * dt; b.r += b.vr * dt; if (b.k === 'dish') put(A.dish(spr), b.x, b.y, .52, b.r); else { cx.save(); cx.translate(b.x, b.y); cx.rotate(b.r); cx.fillStyle = '#fffdf6'; cx.strokeStyle = A.C.L; cx.lineWidth = 2.5; cx.beginPath(); cx.ellipse(0, 0, 9, 5.5, 0, 0, 7); cx.fill(); cx.stroke(); cx.restore() } }
       S.bits = S.bits.filter(b => b.y < 420);
     }
-    scene.last = now;
+    scene.last = now; cx.restore();
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); ui.draw(cx, now);
+    if ($('share').open) sheet(now);
   }
-  let floorColor = '';
-  const getFloor = () => floorColor || (floorColor = getComputedStyle(document.documentElement).getPropertyValue('--floor').trim());
-  nightQ.addEventListener('change', () => { floorColor = '' });
+  function sheet(now) { // 보내기 창은 맨 위에 뜨는 층이라 캔버스가 따로 있다
+    const r = $('share').getBoundingClientRect(), W = Math.round(r.width * dpr), H = Math.round(r.height * dpr), x = dcv.getContext('2d');
+    if (dcv.width !== W || dcv.height !== H) { dcv.width = W; dcv.height = H; dlg.dirty() }
+    if (sheet.top !== r.top) { sheet.top = r.top; dlg.dirty() } // 자판이 올라오면 창이 움직인다
+    x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, r.width, r.height); x.fillStyle = INK.PAPER; INK.box(x, 0, 0, r.width, r.height, 22); x.fill();
+    x.translate(-r.left, -r.top); dlg.draw(x, now);
+  }
   const loop = now => { scene(now); requestAnimationFrame(loop) };
   // 처음 나올 그림은 미리 굽는다
   const warm = () => { for (const k of ['aunt', 'uncle', 'gran', 'mandu', 'kid1', 'kid2']) A.guest(k, spr); for (const a of LINE) for (const m of ['idle', 'eat', 'mad', 'happy', 'bow']) A.hero(a, m, spr); A.bowl(1, spr); A.bowl(0, spr) };
@@ -181,7 +192,7 @@
     showRank(rankRows());
     if (top) $('hint').textContent = '한 그릇에 한 살. 같은 잔소리를 두 번 들으면 상을 엎는다.';
     setMain('떡국 먹기', '', begin); $('more').textContent = '';
-    cv.setAttribute('aria-label', '세 살부터 아흔두 살까지 늙어 가는 떡국 떡 여섯이 줄 서 있다');
+    stageEl.setAttribute('aria-label', '세 살부터 아흔두 살까지 늙어 가는 떡국 떡 여섯이 줄 서 있다');
   }
 
   let naggerOf = null;
@@ -225,10 +236,10 @@
     const more = $('more'); more.textContent = '';
     const q = btn('그만 먹기', quit); q.disabled = G.age < 1; more.append(q);
     if (n.kind === 'nag' && G.toilet) more.append(btn('화장실 찬스', () => turn(true)));
-    cv.setAttribute('aria-label', `${G.age}살 떡국 떡. ${$('hint').textContent}`);
+    stageEl.setAttribute('aria-label', `${G.age}살 떡국 떡. ${$('hint').textContent}`);
   }
-  function say(t, bad) { const s = $('say'); s.hidden = true; void s.offsetWidth; s.textContent = t; s.className = bad ? 'bad' : ''; s.hidden = !t }
-  const bump = () => { const h = $('title'); h.classList.remove('bump'); void h.offsetWidth; h.classList.add('bump') };
+  function say(t, bad) { const s = $('say'); s.textContent = t; s.className = bad ? 'bad' : ''; s._since = 0; s.hidden = !t }
+  const bump = () => { $('title')._bump = performance.now() };
 
   async function turn(viaToilet) {
     if (busy || !G || G.over) return; busy = true;
@@ -306,7 +317,7 @@
     } else { S.mode = 'play'; hint = how === 'bust' ? '' : best > prev && prev ? '최고 기록이야.' : '친구한테 보내면 어린 쪽이 세배한다.' }
     $('hint').textContent = hint;
     setMain('다시 먹기', '', begin); const m = $('more'); m.textContent = ''; m.append(btn(how === 'bust' || tie ? '친구도 앉히기' : lost ? '세배하러 가기' : '세배 받으러 가기', openShare));
-    cv.setAttribute('aria-label', hint || $('sub').textContent);
+    stageEl.setAttribute('aria-label', hint || $('sub').textContent);
     $('main').disabled = true; await wait(450); $('main').disabled = false; busy = false;
     if (S.mode === 'bow' && !tie && g === G) { snd.bow(); const h = S.hero; await tw(h, 'bow', 1, 650); await wait(1100); await tw(h, 'bow', 0, 500) }
   }

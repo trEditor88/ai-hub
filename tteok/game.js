@@ -144,19 +144,32 @@
   const warm = () => { for (const k of ['aunt', 'uncle', 'gran', 'mandu', 'kid1', 'kid2']) A.guest(k, spr); for (const a of LINE) for (const m of ['idle', 'eat', 'mad', 'happy', 'bow']) A.hero(a, m, spr); A.bowl(1, spr); A.bowl(0, spr) };
 
   // ── 상(기록) ──
-  let me = store.get('me', null); if (typeof me !== 'string' || !/^[a-z0-9]{5}$/.test(me)) { me = T.newId(rng); store.set('me', me) }
+  let base = store.get('me', null); if (!T.okId(base)) { base = T.newId(rng); store.set('me', base) }
+  let me = base; // 이 상에서 내 번호. 다른 브라우저에서 먹던 내 자리를 찾으면 그 번호를 쓴다
   let myName = T.cleanName(store.get('name', ''));
   let table = null; // {tid, people}
   const saved = tid => { try { return T.decode(T.encode(tid, store.get('table:' + tid, null).people)) } catch { return null } };
+  const seat = tid => { const a = store.get('as:' + tid, null); me = T.okId(a) ? a : base };
   function openTable() {
     const link = T.decode((location.hash.match(/^#s=([\w-]+)$/) || [])[1]);
+    if (link) seat(link.tid);
     if (link) { const old = saved(link.tid); table = { tid: link.tid, people: old ? T.merge(old.people, link.people, me) : link.people }; store.set('table:' + table.tid, { people: table.people }) } // 먹기 전에는 내 상(last)을 바꾸지 않는다
-    else { const tid = store.get('last', null); table = (tid && saved(tid)) || { tid: T.newId(rng), people: [] } }
+    else { const tid = store.get('last', null); table = (tid && saved(tid)) || { tid: T.newId(rng), people: [] }; seat(table.tid) }
+    sweep();
   }
+  // 새 상: 지우지 않고 옆으로 치워 둔다. 누가 링크를 고쳐 100살을 넣어 보내도 여기서 빠져나온다
+  const plain = () => { if (location.hash) history.replaceState(null, '', location.pathname + location.search) };
+  function newTable() { store.set('prev', table.tid); store.set('last', null); plain(); G = null; openTable(); home() }
+  function oldTable() { store.set('last', store.get('prev', null)); store.set('prev', null); plain(); G = null; openTable(); home() }
+  // 이 상의 그 사람이 나다: 번호를 넘겨받고, 여기서 먹은 게 있으면 합친다
+  const gone = () => { const a = store.get('gone:' + table.tid, []); return Array.isArray(a) ? a : [] }; // 합쳐서 없앤 내 옛 번호. 친구 링크에 남아 있어도 다시 안 앉힌다
+  const sweep = () => { const a = gone(); table.people = table.people.filter(p => p.id === me || !a.includes(p.id)) };
+  function claim(id) { store.set('gone:' + table.tid, [...gone().filter(x => x !== id), me].slice(-8)); table.people = T.unite(table.people, id, me); me = id; store.set('as:' + table.tid, id); const m = mine(); if (m && !myName) { myName = m.name; store.set('name', myName) } save() }
+  const twin = () => myName && others().find(p => p.name === myName);
   const mine = () => table.people.find(p => p.id === me);
   const others = () => table.people.filter(p => p.id !== me);
   function record(age) {
-    const disk = saved(table.tid); if (disk) table.people = T.merge(table.people, disk.people, me); // 다른 탭에서 먹은 것
+    const disk = saved(table.tid); if (disk) table.people = T.merge(table.people, disk.people, me); sweep(); // 다른 탭에서 먹은 것
     const old = mine(), tries = Math.min(999, (old ? old.tries : 0) + 1);
     const p = { id: me, name: myName || '나', age: Math.max(age, old ? old.age : 0), tries, at: old && old.age >= age ? old.at : tries };
     table.people = T.trim([p, ...others()], me);
@@ -192,8 +205,17 @@
     $('sub').textContent = !top ? '한 그릇에 한 살. 같은 잔소리를 두 번 들으면 상을 엎는다.' : o < 0 ? '아직 네가 제일 어른이야. 더 먹어 둘래?' : o === 0 ? `${top.name}, 너랑 동갑이야. 결판내자.` : `${top.name}, ${top.age}살. 이대로면 네가 세배해야 돼.`;
     showRank(rankRows());
     if (top) $('hint').textContent = '한 그릇에 한 살. 같은 잔소리를 두 번 들으면 상을 엎는다.';
-    setMain('떡국 먹기', '', begin); $('more').textContent = '';
+    setMain('떡국 먹기', '', begin); const m = $('more'); m.textContent = ''; m.className = '';
+    if (top && !my) { const t = twin(); m.append(btn(t ? `${t.name}, 나야` : '나 이미 있어', t ? () => { claim(t.id); home() } : pick)) }
+    if (table.people.length) m.append(btn('새 상 차리기', newTable)); else if (saved(store.get('prev', ''))) m.append(btn('아까 상으로', oldTable));
     stageEl.setAttribute('aria-label', '세 살부터 아흔두 살까지 늙어 가는 떡국 떡 여섯이 줄 서 있다');
+  }
+
+  // 다른 브라우저에서 먹던 내 자리 찾기
+  function pick() {
+    $('sub').textContent = '카톡에서 먹다가 다른 데서 열면 딴사람이 돼. 너는 누구야?'; $('rank').hidden = true; $('hint').textContent = '';
+    const m = $('more'); m.textContent = ''; m.className = 'many'; for (const p of others()) m.append(btn(p.name, () => { claim(p.id); home() }));
+    setMain('나 여기 없어', '', home);
   }
 
   let naggerOf = null;
@@ -213,10 +235,10 @@
   const HAN = ['', '하나는', '둘은', '셋은', '넷은', '다섯은', '전부'];
   const TENS = ['', '열 살', '스무 살', '서른', '마흔', '쉰', '예순', '일흔', '여든', '아흔', '백 살'];
   function wall(newWord, dupWord) {
-    const ol = $('wall'), words = T.NAGS[T.decade(G.age)], hot = T.danger(G) > 0; ol.textContent = '';
+    const ol = $('wall'), words = T.words(G), hot = T.danger(G) > 0; ol.textContent = '';
     for (let i = 0; i < T.RULE.SLOTS; i++) {
       const li = document.createElement('li'), w = G.wall[i];
-      if (w != null) { li.textContent = words[w]; li.className = 'full' + (w === dupWord ? ' dup' : w === newWord ? ' new' : hot && dupWord == null ? ' hot' : '') }
+      if (w != null) { li.textContent = words[w]; li.className = 'full' + (words[w].length > 10 ? ' long' : '') + (w === dupWord ? ' dup' : w === newWord ? ' new' : hot && dupWord == null ? ' hot' : '') }
       ol.append(li);
     }
   }
@@ -234,7 +256,7 @@
       : n.kind === 'gran' ? (G.wall.length && T.turnsDecade(G, 1) ? `할머니다. 먹으면 ${TENS[T.decade(G.age) + 1]}, 벽도 비워져.` : G.wall.length ? '할머니다. 잔소리 하나 지워 주신다.' : '할머니다. 많이 먹으래.')
       : n.kind === 'mandu' ? '만두 넣은 떡국이다. 한 그릇에 세 살.' : G.bowls ? '문밖이 조용하다.' : '문밖이 조용하다. 먹자.';
     setMain('한 그릇 더', `+${add}살`, () => turn(false)); if (!G.bowls) $('main').firstChild.textContent = '한 그릇 먹기';
-    const more = $('more'); more.textContent = '';
+    const more = $('more'); more.textContent = ''; more.className = '';
     const q = btn('그만 먹기', quit); q.disabled = G.age < 1; more.append(q);
     if (n.kind === 'nag' && G.toilet) more.append(btn('화장실 찬스', () => turn(true)));
     stageEl.setAttribute('aria-label', `${G.age}살 떡국 떡. ${$('hint').textContent}`);
@@ -244,8 +266,8 @@
 
   async function turn(viaToilet) {
     if (busy || !G || G.over) return; busy = true;
-    const g = G, who = naggerOf, words = T.NAGS, ev = T.eat(g, rng, viaToilet); if (!ev) { busy = false; return }
-    const line = ev.word >= 0 ? words[T.decade(ev.age)][ev.word] : '';
+    const g = G, who = naggerOf, ev = T.eat(g, rng, viaToilet); if (!ev) { busy = false; return }
+    const line = ev.word >= 0 ? T.words(g, ev.age)[ev.word] : '';
     // 후루룩
     S.hero.mood = 'eat'; snd.slurp(); tw(S.hero, 'squash', 1, 90).then(() => tw(S.hero, 'squash', 0, 160));
     await tw(S, 'lift', 1, 110); S.full = 0; await wait(90);
@@ -320,6 +342,7 @@
     } else { S.mode = 'play'; hint = how === 'bust' ? '' : best > prev && prev ? '최고 기록이야.' : '친구한테 보내면 어린 쪽이 세배한다.' }
     $('hint').textContent = hint;
     setMain('다시 먹기', '', begin); const m = $('more'); m.textContent = ''; m.append(btn(how === 'bust' || tie ? '친구도 앉히기' : lost ? '세배하러 가기' : '세배 받으러 가기', openShare));
+    if (o > 0 && top.age >= 90) m.append(btn('새 상 차리기', newTable)); // 사실상 못 이기는 상
     stageEl.setAttribute('aria-label', hint || $('sub').textContent);
     $('main').disabled = true; await wait(450); $('main').disabled = false; busy = false;
     if (S.mode === 'bow' && !tie && g === G) { snd.bow(); const h = S.hero; await tw(h, 'bow', 1, 650); await wait(1100); await tw(h, 'bow', 0, 500) }
@@ -327,10 +350,15 @@
 
   // ── 보내기 ──
   const link = () => { const m = mine(); if (m) m.name = myName || '나'; return location.origin + location.pathname + '#s=' + T.encode(table.tid, table.people) };
-  function openShare() { $('line').textContent = shareLine; $('name').value = myName; $('send').textContent = '링크 보내기'; $('share').showModal() }
+  let asking = null; // 같은 이름이 이미 있을 때: 같은 사람인지 묻는 중
+  function openShare() { asking = null; $('close').textContent = '닫기'; $('line').textContent = shareLine; $('name').value = myName; $('send').textContent = '링크 보내기'; $('share').showModal() }
+  const openShare0 = () => { asking = null; $('line').textContent = shareLine; $('send').textContent = '링크 보내기'; $('close').textContent = '닫기' };
   async function send() {
     myName = T.cleanName($('name').value); $('name').value = myName;
     if (!myName) { $('name').focus(); $('send').textContent = '이름부터 적어 줘'; return }
+    const t = twin();
+    if (asking && t && asking === t.id) { claim(t.id); asking = null; $('line').textContent = shareLine; $('close').textContent = '닫기' }
+    else if (t) { asking = t.id; $('line').textContent = `이 상에 ${t.name}, ${t.age}살이 벌써 있어. 너야?`; $('send').textContent = '응, 나야'; $('close').textContent = '아니, 이름 바꿀게'; return }
     store.set('name', myName); const url = link(); save(); showRank(rankRows());
     if (navigator.share) { try { await navigator.share({ text: shareLine, url }); $('share').close(); return } catch (e) { if (e && e.name === 'AbortError') return } }
     const text = shareLine + '\n' + url; let ok = false;
@@ -338,9 +366,9 @@
     $('send').textContent = ok ? '복사했어. 붙여 넣으면 돼' : '복사가 막혔어. 위 주소를 길게 눌러';
     if (!ok) $('line').textContent = text;
   }
-  $('send').onclick = send; $('close').onclick = () => $('share').close();
+  $('send').onclick = send; $('close').onclick = () => { if (asking) { openShare0(); $('name').select() } else $('share').close() };
   $('name').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('name').blur() } });
-  $('name').addEventListener('input', () => { $('send').textContent = '링크 보내기' });
+  $('name').addEventListener('input', () => { if (asking) openShare0(); $('send').textContent = '링크 보내기' });
 
   const paintMute = () => { $('mute').setAttribute('aria-pressed', String(muted)); $('mute').setAttribute('aria-label', muted ? '소리 켜기' : '소리 끄기') };
   $('mute').onclick = () => { muted = !muted; store.set('mute', muted); paintMute(); if (muted && ac) ac.suspend(); else snd.clink() };

@@ -12,16 +12,17 @@
     ODDS: [[.2, .13, .1], [.33, .13, .1], [.36, .13, .1], [.4, .12, .1], [.44, .11, .1], [.48, .1, .1], [.52, .09, .1], [.56, .08, .1], [.6, .07, .1], [.65, .06, .1]]
   };
 
-  // 나이대마다 여섯 마디. 말풍선 한 칸에 들어가게 13자 안쪽
+  // 나이대마다 할 말. 판마다 여섯 개씩 뽑는다(그래서 확률은 그대로고, 여러 판 하면 다른 말이 나온다).
+  // 대부분 10~30살에서 끝나니 앞쪽을 많이, 웃기게. 어른용 잔소리를 어린애한테 하는 것도 일부러. 13자 안쪽
   const NAGS = [
-    ['몇 살이야', '엄마가 좋아 아빠가 좋아', '노래 한번 해 봐', '누구 닮았니', '인사 크게 해야지', '콩은 왜 골라내니'],
-    ['공부는 잘하니', '반에서 몇 등 하니', '대학은 어디 갈 거니', '꿈은 정했니', '폰 좀 그만 봐라', '키는 다 큰 거니'],
-    ['졸업은 언제 하니', '취직은 했니', '애인은 있니', '방은 치우고 사니', '알바만 할 거니', '밥은 해 먹고 다니니'],
-    ['결혼은 언제 하니', '집은 샀니', '연봉은 얼마니', '저축은 하니', '애는 안 낳니', '왜 전화가 없니'],
-    ['애 공부는 시키니', '대출은 다 갚았니', '승진은 했니', '운동 좀 해라', '둘째 소식은 없니', '술 좀 줄여라'],
-    ['건강검진은 받았니', '노후 준비는 하니', '애는 취직했니', '무릎은 괜찮니', '그 나이에 캠핑이니', '김장은 했니'],
+    ['몇 살이야', '엄마야 아빠야', '노래 한번 해 봐', '누구 닮았니', '인사 크게 해야지', '콩은 왜 골라내니', '저축은 하니', '떡이 떡국을 먹네', '애인은 있니', '어느 떡집 애니', '한글은 뗐니', '말랑할 때가 좋다'],
+    ['공부는 잘하니', '반에서 몇 등 하니', '대학은 어디 갈 거니', '꿈은 정했니', '폰 좀 그만 봐라', '키는 다 큰 거니', '노후 준비는 하니', '세뱃돈 저축했니', '방에서 뭐 하니', '옆집 떡은 의대 갔다', '게임이 밥 먹여 주니', '그 머리는 뭐니', '라떼는 걸어 다녔다', '무릎은 괜찮니'],
+    ['졸업은 언제 하니', '취직은 했니', '애인은 있니', '방은 치우고 사니', '알바만 할 거니', '밥은 해 먹고 다니니', '굳기 전에 결혼해라', '보험은 들었니', '옆집 떡은 집 샀다', '코인은 하지 마라', '그 나이에 캠핑이니', '효도는 언제 하니'],
+    ['결혼은 언제 하니', '집은 샀니', '연봉은 얼마니', '저축은 하니', '애는 안 낳니', '왜 전화가 없니', '차는 뭐 타니', '보청기 알아봐 줄까', '너도 이제 굳었구나', '옆집 떡은 부장이다'],
+    ['애 공부는 시키니', '대출은 다 갚았니', '승진은 했니', '운동 좀 해라', '둘째 소식은 없니', '술 좀 줄여라', '로또는 사 봤니', '애가 누굴 닮았니'],
+    ['건강검진은 받았니', '노후 준비는 하니', '애는 취직했니', '무릎은 괜찮니', '그 나이에 캠핑이니', '김장은 했니', '은퇴하면 뭐 하니', '트로트 좀 들어라'],
     ['운전 그만하세요', '짜게 드시지 마세요', '그 얘기 아까 하셨어요', '문자 좀 읽으세요', '약은 드셨어요', '산에 혼자 가지 마세요'],
-    ['보청기 끼세요', '그거 사기예요', '병원은 가셨어요', '김치 그만 보내세요', '티브이 소리 줄이세요', '비밀번호 또 잊으셨어요'],
+    ['보청기 끼세요', '그거 사기예요', '병원은 가셨어요', '김치 그만 보내세요', '티브이 소리 줄이세요', '비번 또 잊으셨어요'],
     ['무거운 거 들지 마세요', '전화 좀 받으세요', '계단 조심하세요', '보일러 좀 트세요', '혼자 김장하지 마세요', '그 옷 좀 버리세요'],
     ['꼭꼭 씹어 드세요', '지팡이 어디 두셨어요', '연세가 어떻게 되세요', '사진 한 장만 찍어요', '비결이 뭐예요', '또 드세요']
   ];
@@ -34,10 +35,13 @@
     return { kind, word: kind === 'nag' ? Math.floor(rng() * RULE.SLOTS) : -1 };
   }
   function start(rng) {
-    const g = { age: 0, bowls: 0, wall: [], toilet: RULE.TOILET, over: null, dup: null };
+    const deck = NAGS.map(pool => { const a = pool.map((_, i) => i); for (let i = 0; i < RULE.SLOTS; i++) { const k = i + Math.floor(rng() * (a.length - i)); [a[i], a[k]] = [a[k], a[i]] } return a.slice(0, RULE.SLOTS) });
+    const g = { deck, age: 0, bowls: 0, wall: [], toilet: RULE.TOILET, over: null, dup: null };
     g.next = knock(g, rng);
     return g;
   }
+  // 이 판에서 그 나이에 들을 여섯 마디
+  const words = (g, age = g.age) => g.deck[decade(age)].map(i => NAGS[decade(age)][i]);
   // 이번 그릇을 먹으면 벽이 비워지는가
   const turnsDecade = (g, add) => decade(Math.min(RULE.GOAL, g.age + add)) !== decade(g.age);
   // 지금 문밖 잔소리가 이미 들은 말일 경우의 수(여섯 중 몇)
@@ -96,6 +100,13 @@
     }
     return trim([...m.values()], keep);
   }
+  // 카톡 안 브라우저와 삼성 인터넷처럼 저장이 따로인 곳에서 온 같은 사람: b 를 a 에 합친다. b 가 나중에 먹은 판
+  function unite(list, a, b) {
+    const x = list.find(p => p.id === a), y = list.find(p => p.id === b); if (!x || a === b) return list;
+    const rest = list.filter(p => p.id !== a && p.id !== b); if (!y) return list;
+    const tries = Math.min(999, x.tries + y.tries);
+    return rank([...rest, { ...x, tries, ...(y.age > x.age ? { age: y.age, at: Math.min(999, x.tries + y.at) } : {}) }]);
+  }
   function encode(tid, people) {
     const bytes = new TextEncoder().encode(JSON.stringify([tid, people.map(p => [p.id, p.name, p.age, p.tries, p.at])]));
     return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -111,6 +122,6 @@
     } catch { return null }
   }
 
-  root.TTEOK = { RULE, NAGS, decade, start, eat, stop, danger, turnsDecade, score, cleanName, newId, older, rank, trim, merge, encode, decode };
+  root.TTEOK = { RULE, NAGS, decade, words, start, eat, stop, danger, turnsDecade, score, cleanName, newId, older, rank, trim, merge, unite, okId, encode, decode };
   if (typeof module !== 'undefined') module.exports = root.TTEOK;
 })(typeof window !== 'undefined' ? window : globalThis);

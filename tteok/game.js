@@ -158,7 +158,7 @@
   function record(age) {
     const disk = saved(table.tid); if (disk) table.people = T.merge(table.people, disk.people, me); // 다른 탭에서 먹은 것
     const old = mine(), tries = Math.min(999, (old ? old.tries : 0) + 1);
-    const p = { id: me, name: myName || '나', age: Math.max(age, old ? old.age : 0), tries };
+    const p = { id: me, name: myName || '나', age: Math.max(age, old ? old.age : 0), tries, at: old && old.age >= age ? old.at : tries };
     table.people = T.trim([p, ...others()], me);
     save();
   }
@@ -172,7 +172,7 @@
       if (gap && k === show.length - 1) { const g = document.createElement('li'); g.className = 'gap'; g.textContent = '⋮'; ol.append(g) }
       const li = document.createElement('li'); if (p.id === me) li.className = 'me';
       const add = (t, s) => { const n = document.createElement(t); n.textContent = s; li.append(n) };
-      add('span', String(list.indexOf(p) + 1)); add('span', p.id === me ? (myName || '나') : p.name); add('small', p.tries + '판'); add('b', p.age + '살'); ol.append(li);
+      add('span', String(list.indexOf(p) + 1)); add('span', p.id === me ? (myName || '나') : p.name); add('small', p.age ? p.at + '판 만에' : p.tries + '판'); add('b', p.age + '살'); ol.append(li);
     });
     ol.hidden = false;
   }
@@ -188,7 +188,8 @@
     setMode('home'); S.mode = 'home'; S.bits = [];
     $('title').textContent = '떡국 한 살'; $('hint').textContent = '';
     const top = others()[0], my = mine();
-    $('sub').textContent = top ? (my && my.age > top.age ? '아직 네가 제일 어른이야. 더 먹어 둘래?' : my && my.age === top.age ? `${top.name}, 너랑 동갑이야. 결판내자.` : `${top.name}, ${top.age}살. 이대로면 네가 세배해야 돼.`) : '한 그릇에 한 살. 같은 잔소리를 두 번 들으면 상을 엎는다.';
+    const o = top && my ? T.older(my, top) : 1; // 음수면 내가 어른
+    $('sub').textContent = !top ? '한 그릇에 한 살. 같은 잔소리를 두 번 들으면 상을 엎는다.' : o < 0 ? '아직 네가 제일 어른이야. 더 먹어 둘래?' : o === 0 ? `${top.name}, 너랑 동갑이야. 결판내자.` : `${top.name}, ${top.age}살. 이대로면 네가 세배해야 돼.`;
     showRank(rankRows());
     if (top) $('hint').textContent = '한 그릇에 한 살. 같은 잔소리를 두 번 들으면 상을 엎는다.';
     setMain('떡국 먹기', '', begin); $('more').textContent = '';
@@ -291,7 +292,7 @@
   const GRADE = ['아직 유치원생이네', '세뱃돈 제일 많이 받을 나이', '세뱃돈 끊길 나이', '세뱃돈 나갈 나이', '상석이 슬슬 보이는 나이', '상석 바로 옆자리', '환갑잔치 할 나이', '절 받느라 바쁜 나이', '온 마을이 세배 오는 나이', '뉴스에 나올 나이'];
   const eun = w => { const c = w.charCodeAt(w.length - 1) - 0xAC00; return (c >= 0 && c < 11172 ? c % 28 : /[013678lmnr]$/i.test(w)) ? '이' : '가' };
   async function finish(how, x) {
-    const g = G, age = T.score(g), before = others()[0], prev = mine() ? mine().age : 0; record(age);
+    const g = G, age = T.score(g), before = others()[0], was = mine() ? { ...mine() } : null, prev = was ? was.age : 0; record(age);
     setMode('end'); $('wall').hidden = true; say(''); $('say').hidden = true;
     const top = others()[0], best = mine().age;
     S.guest = null; S.door = 0; S.shadow = null; S.flip = 0; S.shake = 0; S.bits = []; S.hero.squash = 0; S.hero.bow = 0;
@@ -303,17 +304,19 @@
       $('sub').textContent = how === 'goal' ? `떡국 ${g.bowls}그릇. 동네 떡집이 문을 닫았다.` : `떡국 ${g.bowls}그릇. ${GRADE[T.decade(age)]}. ` + (x.wouldBust ? '한 그릇 더 먹었으면 상 엎었어.' : '한 그릇은 더 먹어도 됐는데.');
       shareLine = how === 'goal' ? `나 떡국 ${g.bowls}그릇 먹고 백 살 됨. 다들 세배하러 와라` : `나 떡국 ${g.bowls}그릇 먹고 ${age}살 됨. 세배하러 와라`;
     }
-    const lost = how === 'stop' && top && best < top.age;
-    const tie = !!top && best === top.age;
+    const o = top ? T.older(mine(), top) : 0, tie = !!top && o === 0, lost = how !== 'bust' && !!top && o > 0, even = !!top && best === top.age; // 나이는 같아도 판 수로 갈린다
     if (tie && how !== 'bust') shareLine = `나 떡국 ${g.bowls}그릇 먹고 ${age}살. ${top.name}, 우리 동갑이다`;
     if (lost) shareLine = `나 떡국 ${g.bowls}그릇 먹고 ${age}살. ${top.name} ${top.age}살한테 세배해야 됨`;
     showRank(rankRows());
     S.hero.age = age; S.hero.mood = how === 'bust' ? 'mad' : 'happy'; S.bowls = how === 'bust' ? 0 : g.bowls; S.tableOn = how !== 'bust';
     let hint = '';
     if (top) {
-      const iWin = best > top.age, a = { age: best, mood: 'happy', squash: 0, bow: 0 }, b = { age: top.age, mood: 'happy', squash: 0, bow: 0 };
+      const iWin = o < 0, a = { age: best, mood: 'happy', squash: 0, bow: 0 }, b = { age: top.age, mood: 'happy', squash: 0, bow: 0 };
       S.mode = 'bow'; S.elder = iWin ? a : b; S.hero = iWin ? b : { ...a, age };
-      hint = iWin ? (before && prev > before.age ? `아직 네가 제일 어른이야. ${top.name}${eun(top.name)} 세배한다.` : `네가 이제 제일 어른이야. ${top.name}${eun(top.name)} 세배한다.`) : best === top.age ? best >= T.RULE.GOAL ? `${top.name}, 너랑 같이 백 살이네. 세배는 없던 걸로.` : `${top.name}, 너랑 동갑이야. 한 살만 더 먹으면 되는데.` : `${top.name} ${top.age}살. 네가 세배해야겠네.`;
+      const bow = `${top.name}${eun(top.name)} 세배한다.`, at = mine().at;
+      hint = tie ? (best >= T.RULE.GOAL ? `${top.name}, 너랑 같이 백 살이네. 세배는 없던 걸로.` : `${top.name}, 너랑 동갑이야. 한 살만 더 먹으면 되는데.`)
+        : iWin ? (even ? `둘 다 ${best}살인데 너는 ${at}판, ${top.name} ${top.at}판. ${bow}` : was && before && T.older(was, before) < 0 ? `아직 네가 제일 어른이야. ${bow}` : `네가 이제 제일 어른이야. ${bow}`)
+        : even ? `둘 다 ${best}살인데 ${top.name} ${top.at}판, 너는 ${at}판. 네가 세배해야겠네.` : `${top.name} ${top.age}살. 네가 세배해야겠네.`;
     } else { S.mode = 'play'; hint = how === 'bust' ? '' : best > prev && prev ? '최고 기록이야.' : '친구한테 보내면 어린 쪽이 세배한다.' }
     $('hint').textContent = hint;
     setMain('다시 먹기', '', begin); const m = $('more'); m.textContent = ''; m.append(btn(how === 'bust' || tie ? '친구도 앉히기' : lost ? '세배하러 가기' : '세배 받으러 가기', openShare));

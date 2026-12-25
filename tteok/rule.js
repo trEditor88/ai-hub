@@ -6,8 +6,10 @@
     GOAL: 100,
     BIG: 3,              // 만둣국 한 그릇에 먹는 나이
     TOILET: 1,           // 화장실 찬스
-    // 다음 손님이 올 확률. 나머지는 아무도 안 온다
-    ODDS: { kid: { nag: .2, gran: .13, mandu: .1 }, adult: { nag: .33, gran: .13, mandu: .1 } }
+    // 다음 손님이 올 확률 [잔소리, 할머니, 만두]. 나이대(0대~90대)마다. 나머지는 아무도 안 온다.
+    // 나이 들수록 잔소리는 잦아지고 할머니는 뜸해진다. 첫 판은 전부 33%라 스물네 판에 한 번꼴로 백 살이 나왔다.
+    // 지금은 백 살만 노려도 1500판에 한 번쯤(여든은 100판, 예순은 13판에 한 번). 바꾸면 test/rule.test.js 가 다시 잰다
+    ODDS: [[.2, .13, .1], [.33, .13, .1], [.36, .13, .1], [.4, .12, .1], [.44, .11, .1], [.48, .1, .1], [.52, .09, .1], [.56, .08, .1], [.6, .07, .1], [.65, .06, .1]]
   };
 
   // 나이대마다 여섯 마디. 말풍선 한 칸에 들어가게 13자 안쪽
@@ -27,8 +29,8 @@
 
   // 문밖 손님. 잔소리는 무슨 말을 할지까지 미리 정해 둔다(그만 먹은 뒤 "먹었으면 어땠나"를 보여 주려고)
   function knock(g, rng) {
-    const after = g.age + 1, o = after < 10 ? RULE.ODDS.kid : RULE.ODDS.adult, r = rng();
-    const kind = r < o.nag ? 'nag' : r < o.nag + o.gran ? 'gran' : r < o.nag + o.gran + o.mandu ? 'mandu' : 'none';
+    const [nag, gran, mandu] = RULE.ODDS[decade(g.age + 1)], r = rng();
+    const kind = r < nag ? 'nag' : r < nag + gran ? 'gran' : r < nag + gran + mandu ? 'mandu' : 'none';
     return { kind, word: kind === 'nag' ? Math.floor(rng() * RULE.SLOTS) : -1 };
   }
   function start(rng) {
@@ -76,12 +78,13 @@
     for (const p of Array.isArray(list) ? list.slice(0, 40) : []) {
       if (!Array.isArray(p) || !okId(p[0]) || !int(p[2], 0, RULE.GOAL) || !int(p[3], 1, 999)) continue;
       if (out.some(q => q.id === p[0])) continue;
-      out.push({ id: p[0], name: cleanName(p[1]) || '손님', age: p[2], tries: p[3] });
+      out.push({ id: p[0], name: cleanName(p[1]) || '손님', age: p[2], tries: p[3], at: int(p[4], 1, p[3]) ? p[4] : p[3] });
     }
     return rank(out).slice(0, MAXP);
   }
-  // 나이 많은 순, 같으면 적은 판에 해낸 쪽이 위
-  const rank = list => list.slice().sort((a, b) => b.age - a.age || a.tries - b.tries);
+  // 나이 많은 순. 같은 나이면 그 나이를 더 적은 판 만에(at) 해낸 쪽이 어른
+  const older = (a, b) => b.age - a.age || a.at - b.at; // 0 이면 진짜 동갑
+  const rank = list => list.slice().sort(older);
   // 자를 때 keep(내 번호)은 꼭 남긴다
   const trim = (list, keep) => { const all = rank(list), i = all.findIndex(p => p.id === keep); return i < MAXP ? all.slice(0, MAXP) : [...all.slice(0, MAXP - 1), all[i]] };
   // 같은 사람이면 나이는 높은 쪽, 이름은 판 수가 많은(더 최근) 쪽. 판 수가 같으면 a
@@ -89,12 +92,12 @@
     const m = new Map();
     for (const p of [...a, ...b]) {
       const o = m.get(p.id);
-      m.set(p.id, o ? { id: p.id, name: p.tries > o.tries ? p.name : o.name, age: Math.max(p.age, o.age), tries: Math.max(p.tries, o.tries) } : { ...p });
+      m.set(p.id, o ? { id: p.id, name: p.tries > o.tries ? p.name : o.name, age: Math.max(p.age, o.age), tries: Math.max(p.tries, o.tries), at: older(p, o) < 0 ? p.at : o.at } : { ...p });
     }
     return trim([...m.values()], keep);
   }
   function encode(tid, people) {
-    const bytes = new TextEncoder().encode(JSON.stringify([tid, people.map(p => [p.id, p.name, p.age, p.tries])]));
+    const bytes = new TextEncoder().encode(JSON.stringify([tid, people.map(p => [p.id, p.name, p.age, p.tries, p.at])]));
     return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   function decode(str) {
@@ -108,6 +111,6 @@
     } catch { return null }
   }
 
-  root.TTEOK = { RULE, NAGS, decade, start, eat, stop, danger, turnsDecade, score, cleanName, newId, rank, trim, merge, encode, decode };
+  root.TTEOK = { RULE, NAGS, decade, start, eat, stop, danger, turnsDecade, score, cleanName, newId, older, rank, trim, merge, encode, decode };
   if (typeof module !== 'undefined') module.exports = root.TTEOK;
 })(typeof window !== 'undefined' ? window : globalThis);

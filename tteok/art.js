@@ -3,7 +3,7 @@
 // 규칙: 평면 색 두세 개, 굵은 남색 테두리, 점 눈. 이빨·입술·눈꺼풀·입체 음영 금지.
 (function (root) {
   'use strict';
-  const L = '#1b2f55', W = '#fffdf6', H = '#2b2b33', G = '#a9b0bd', Y = '#f5b82e', B = '#2f6fd0', BL = '#ffb3a3', RED = '#c5283d';
+  const L = '#1b2f55', W = '#fffdf6', H = '#2b2b33', G = '#a9b0bd', PALE = '#dde2ec', Y = '#f5b82e', B = '#2f6fd0', BL = '#ffb3a3', RED = '#c5283d';
   const st = (w = 7) => `stroke="${L}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`;
   const p = (d, f = 'none', w = 7) => `<path d="${d}" fill="${f}" ${st(w)}/>`;
   const el = (x, y, a, b, f, w = 7, t = '') => `<ellipse cx="${x}" cy="${y}" rx="${a}" ry="${b}" fill="${f}" ${st(w)} ${t}/>`;
@@ -19,7 +19,7 @@
     if (mood === 'eat' || mood === 'happy') o += p(`M${x - gap - 8} ${y + 3}q8-10 16 0M${x + gap - 8} ${y + 3}q8-10 16 0`, 'none', 5);
     else if (mood === 'bow') o += p(`M${x - gap - 8} ${y}h16M${x + gap - 8} ${y}h16`, 'none', 5);
     else o += dot(x - gap, y) + dot(x + gap, y);
-    if (mood === 'mad') o += p(`M${x - gap - 9} ${y - 19}l17 7M${x + gap + 9} ${y - 19}l-17 7`, 'none', 6);
+    if (mood === 'mad') o += low ? p(`M${x - gap - 4} ${y - 29}l14 6M${x + gap + 4} ${y - 29}l-14 6`, 'none', 6) : p(`M${x - gap - 9} ${y - 19}l17 7M${x + gap + 9} ${y - 19}l-17 7`, 'none', 6); // low = 안경 위로
     const by = low ? 21 : 15;
     o += [x - gap - 13, x + gap + 13].map(c => `<ellipse cx="${c}" cy="${y + by}" rx="9" ry="6" fill="${blush}"/>`).join('');
     if (mood === 'mad') o += p(`M${x - 11} ${m + 4}q5.5-8 11 0t11 0`, 'none', 5);
@@ -29,22 +29,27 @@
   const glasses = (x, y, g) => [x - g, x + g].map(c => `<circle cx="${c}" cy="${y}" r="17" fill="none" ${st(5)}/>`).join('') + p(`M${x - g + 17} ${y}h${2 * g - 34}`, 'none', 5);
 
   // 주인공: 떡국 떡. 칸 240×250, 발끝 (120,235)
+  const BODY = 'M52.08 123.07A70 92 14 1 1 187.92 156.93A70 92 14 1 1 52.08 123.07Z'; // 가로 70 세로 92 타원을 14도 기울인 것
   function hero(age, mood = 'idle') {
     const s = stage(age), sc = [.74, .88, 1, 1.02, 1.04, 1.03, .99, .94][s], spec = s >= 4 && s <= 6;
-    let o = el(120, 140, 70, 92, mood === 'mad' ? '#ffd9d0' : W, 7, 'transform="rotate(14 120 140)"');
+    const hair = [];
+    // 머리는 윤곽 밖까지 넉넉히 칠하고 몸 모양으로 잘라 낸다. 그래야 윤곽에서 뜨거나 삐져나오지 않는다
+    const L1 = 'M20 66H92C92 92 78 112 20 128Z', R1 = 'M230 66H174C166 94 174 122 230 142Z';
+    if (s === 1) hair.push(['M20 20H230V122C194 118 172 106 165 90C140 98 96 101 20 95Z', H]);
+    if (s === 2) hair.push(['M20 20H230V140C190 130 176 112 170 92C148 96 128 88 116 72C110 90 84 105 20 114Z', H]);
+    if (s === 3) hair.push(['M20 20H230V136C192 126 180 104 174 82C150 88 122 80 102 60C98 86 82 108 20 122Z', H]);
+    if (s === 4) hair.push([L1, G], [R1, G], ['M20 20H230V96C204 96 186 92 174 82C150 88 122 80 102 60C94 76 78 86 20 90Z', H]);
+    if (s === 5) hair.push([L1, G], [R1, G]);
+    if (s >= 6) hair.push(['M20 62H91C90 85 75 102 20 122Z', PALE], ['M230 64H175C168 94 176 120 230 140Z', PALE]);
+    if (s === 7) hair.push(['M20 134C60 130 58 156 79 164C88 150 110 150 119 161C128 150 150 150 159 164C182 158 178 134 230 138V260H20Z', PALE], ['M98 197v11M119 203v13M140 197v11', 'none']); // 턱수염과 결
+    let o = `<path d="${BODY}" fill="${mood === 'mad' ? '#ffd9d0' : W}"/>`;
+    if (hair.length) o += `<clipPath id="body"><path d="${BODY}"/></clipPath><g clip-path="url(#body)" data-clip="${BODY}">${hair.map(([d, f]) => p(d, f)).join('')}</g>`;
+    o += p(BODY);
     if (s === 0) o += p('M124 52q-2-18 10-22M124 52q-10-14-20-10');
-    if (s === 1) o += p('M70 104C80 66 112 46 142 51C174 56 190 84 189 116C174 112 164 102 160 90C138 104 102 108 70 104Z', H);
-    if (s === 2) o += p('M66 114C70 66 108 42 144 50C178 56 194 88 189 126C178 118 172 106 169 92C146 96 128 88 116 74C110 94 92 108 66 114Z', H);
-    if (s === 3 || s === 4) { // 가르마. 쉰부터는 옆머리만 희끗
-      o += p('M64 120C66 74 102 44 142 49C178 54 195 90 189 130C179 120 175 104 170 90C148 90 124 82 104 66C98 90 84 108 64 120Z', H) + p('M104 66q6-10 16-14', 'none', 4).replace(L, '#6b6f7d');
-      if (s === 4) o += p('M64 120C66 96 76 78 92 68C98 90 86 112 64 120Z', G) + p('M189 130C195 106 190 88 178 74C164 92 174 118 189 130Z', G);
-    }
-    if (s >= 5) { const c = s === 5 ? G : W; o += p('M60 130C50 108 62 84 84 78C88 98 80 120 60 130Z', c) + p('M188 136C202 114 194 84 174 74C168 96 172 120 188 136Z', c) }
-    if (s === 5) o += p('M122 48q10-14 20 0');
-    o += face(120, 124, 24, s === 7 && mood === 'idle' ? 'nomouth' : mood, spec);
+    if (s === 5) o += p('M104 70C122 58 146 56 166 68M100 82C120 70 146 68 168 78', 'none', 4); // 마지막 두 가닥
+    o += face(120, 124, 24, mood, spec);
     if (spec) o += glasses(120, 124, 24);
-    if (s === 7) o += p('M84 158C90 146 108 146 118 152C128 146 146 148 150 162C150 196 128 226 112 232C96 214 84 188 84 158Z', W);
-    if (s >= 6 && mood !== 'mad') o += s === 6 ? p('M86 100q10-7 20-2M134 98q10-5 20 4', 'none', 5) : p('M88 104q10-8 20-2M134 102q10-6 20 4');
+    if (s >= 6 && mood !== 'mad') o += s === 6 ? p('M89 99q9-6 18-2M134 98q9-5 18 3', 'none', 5) : p('M88 104q10-8 20-2M134 102q10-6 20 4');
     return `<g transform="translate(120 235) scale(${sc}) translate(-120 -235)">${o}</g>`;
   }
 
@@ -54,12 +59,12 @@
   const GUEST = {
     // 고모: 쑥떡 + 파마
     aunt: () => curl([[52, 84], [46, 58], [62, 34], [90, 22], [118, 24], [142, 38], [154, 62], [148, 88]], 21, H) + `<ellipse cx="100" cy="62" rx="50" ry="36" fill="${H}"/>` +
-      p('M50 84Q50 62 72 62H128Q150 62 150 84V200Q150 222 128 222H72Q50 222 50 200Z', '#9cc78f') + p('M52 84Q100 104 148 84V78Q146 60 128 60H72Q54 60 52 78Z', H) + face(100, 120, 23, 'nomouth') + talk(100, 142) + p('M69 107l16 4M131 107l-16 4', 'none', 5),
+      p('M50 84Q50 62 72 62H128Q150 62 150 84V200Q150 222 128 222H72Q50 222 50 200Z', '#9cc78f') + `<path d="M44 82V54H156V82Q100 104 44 82Z" fill="${H}"/>` + p('M50 84Q100 104 150 84') + face(100, 120, 23, 'nomouth') + talk(100, 142) + p('M69 107l16 4M131 107l-16 4', 'none', 5),
     // 삼촌: 인절미 + 안경
     uncle: () => p('M34 78Q34 54 58 54H142Q166 54 166 78V198Q166 222 142 222H58Q34 222 34 198Z', '#ecc887') + [[56, 180], [80, 200], [140, 188], [118, 204], [150, 160], [50, 150]].map(([x, y]) => dot(x, y, 4, '#b98a3c')).join('') +
       p('M34 84C32 54 44 40 70 38L88 48L100 36L114 48L134 38C158 42 168 56 166 84C140 74 60 74 34 84Z', H) + face(100, 118, 26, 'nomouth') + glasses(100, 118, 26) + talk(100, 146),
     // 할머니: 조랭이떡 + 쪽머리
-    gran: () => el(146, 34, 20, 18, G) + p('M150 18l24-10', 'none', 9) + `<path d="M150 18l24-10" fill="none" stroke="${Y}" stroke-width="4" stroke-linecap="round"/>` + el(100, 168, 62, 54, W) + el(100, 82, 54, 52, W) + `<path d="M68 112h64l2 24H66Z" fill="${W}"/>` +
+    gran: () => el(146, 34, 20, 18, G) + p('M150 18l24-10', 'none', 9) + `<path d="M150 18l24-10" fill="none" stroke="${Y}" stroke-width="4" stroke-linecap="round"/>` + el(100, 168, 62, 54, W) + el(100, 82, 54, 52, W) + `<ellipse cx="100" cy="168" rx="58.5" ry="50.5" fill="${W}"/><ellipse cx="100" cy="82" rx="50.5" ry="48.5" fill="${W}"/>` +
       p('M47 78C48 44 74 28 100 28C128 28 152 46 153 78C136 70 114 58 100 40C86 58 66 70 47 78Z', G) + face(100, 88, 22, 'happy'),
     // 만두: 만둣국 한 그릇 더
     mandu: () => p('M14 196C14 128 52 92 100 92C148 92 186 128 186 196C186 216 160 222 100 222C40 222 14 216 14 196Z', W) +
@@ -90,6 +95,8 @@
       else if (f === 'rotate') { x.translate(a[1] || 0, a[2] || 0); x.rotate(a[0] * Math.PI / 180); x.translate(-a[1] || 0, -a[2] || 0) }
     }
     const n = k => +node.getAttribute(k), t = node.tagName; let path = null;
+    if (t === 'clipPath') { x.restore(); return }
+    if (node.getAttribute('data-clip')) x.clip(new Path2D(node.getAttribute('data-clip'))); // clip-path 는 브라우저로 볼 때(og.js), data-clip 은 여기서
     if (t === 'path') path = new Path2D(node.getAttribute('d'));
     else if (t === 'ellipse') { path = new Path2D(); path.ellipse(n('cx'), n('cy'), n('rx'), n('ry'), 0, 0, Math.PI * 2) }
     else if (t === 'circle') { path = new Path2D(); path.arc(n('cx'), n('cy'), n('r'), 0, Math.PI * 2) }

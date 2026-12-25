@@ -13,8 +13,11 @@
 <meta property="og:url" content="https://treditor88.github.io/ai-hub/cola/">
 <meta property="og:image" content="https://treditor88.github.io/ai-hub/cola/og.jpg">
 <link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<link rel="preload" href="fonts/han.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+@font-face{font-family:"Black Han Sans";src:url(fonts/han.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"IBM Plex Sans KR";src:url(fonts/plex-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"IBM Plex Sans KR";src:url(fonts/plex-600.woff2) format("woff2");font-weight:600;font-display:swap}
 :root{color-scheme:light dark;--bg:#0066cc;--deep:#004a99;--ink:#fff;--cola:#3b1609;--foam:#fff4e2}
 :root[data-theme=dark]{--bg:#00438a;--deep:#002f63}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#00438a;--deep:#002f63}}
@@ -93,6 +96,6 @@ body[data-s=launch] #top{text-shadow:0 2px 0 #00336b}
   <div id="bot"></div>
 </div>
 <canvas id="fx"></canvas>
-<script src="game.js?v=2"></script>
+<script src="game.js?v=3"></script>
 </body>
 </html>

@@ -19,8 +19,9 @@ const RULE = {
   crazyMs: 10000,
   floorM: 3          // 아파트 한 층
 }
-// 압력 한계: 최소 14, 사람이 많을수록 멀리까지 퍼진다. 6번 살살 = 5 안팎, 세게 = 18까지.
-const newLimit = n => 14 + Math.random() * n * 16
+// 압력 한계: 사람이 많을수록 멀리까지 퍼진다. 6번 살살 = 5 안팎, 있는 힘껏 = 18.
+// 최소 19 라서 첫 사람이 꼭 해야 하는 6번만으로는 절대 안 터진다.
+const newLimit = n => 19 + Math.random() * (n * 16 - 5)
 // 뒤집힘 한 번의 압력. 세게 흔들수록 한 번에 많이 찬다.
 const pressureOf = peak => clamp(peak / 16, 0.8, 3) / 2
 // 10초 평균 세기(m/s²) → 솟는 높이(m)
@@ -230,7 +231,10 @@ async function begin (mode) {
     try { await document.documentElement.requestFullscreen?.(); await window.screen.orientation?.lock?.('portrait') } catch {}
   }
   keepAwake()
-  G.mode = mode; G.pops = Array(G.n).fill(0)
+  G.mode = mode
+  // 처음으로 나갔다 오거나 새로고침해도, 같은 인원이 한 시간 안에 다시 하면 터뜨린 횟수를 잇는다
+  const old = store.get('pops', null)
+  G.pops = Array.isArray(old?.pops) && old.pops.length === G.n && Date.now() - old.at < 3600e3 ? old.pops : Array(G.n).fill(0)
   if (mode === 'bomb') newBomb(Math.floor(Math.random() * G.n)); else newCrazy()
 }
 let wake = null
@@ -291,6 +295,7 @@ function bombTurn () {
 function bombPop () {
   onFlip = null
   G.pops[G.p]++
+  store.set('pops', { pops: G.pops, at: Date.now() })
   const p = G.p, most = G.pops.map((c, i) => [c, i]).filter(x => x[0]).map(([c, i]) => `${who(i)}(${c}캔)`).join(', ')
   sound.boom(); buzz([400, 60, 200, 60, 500])
   show('boom', '', '', '')

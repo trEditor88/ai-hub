@@ -1,5 +1,5 @@
-import { speak, at, measure, restOf, toMouth, judge, fromFriend } from './mouth.js';
-import { water, fish } from './fish.js';
+import { speak, at, measure, restOf, toMouth, judge, fromFriend } from './mouth.js?v=2';
+import { water, fish } from './fish.js?v=2';
 
 const WORDS = ['메리 크리스마스', '떡국 먹자', '배고파 죽겠어', '빨리 와', '나 먼저 간다', '여보세요', '오이 우유 아우', '뽀뽀해 줘', '이거 얼마예요',
   '산타 할아버지', '엄마 나 왔어', '용돈 주세요', '아이 추워', '방학이다', '우리 오빠 바보', '마요네즈', '아 배불러', '오리 꽥꽥', '코 고는 소리', '너 뭐 하냐',

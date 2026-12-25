@@ -103,7 +103,8 @@ export function judge(want, got) {
   const r = (co.r * vo + cw.r * vw) / (vo + vw || 1);
   const range = l => spread(l.map(x => x.o)) + spread(l.map(x => x.w)) * .7;
   const moved = clamp(range(P) / (range(T) * .45 || 1));
-  const raw = (.55 * syl.reduce((a, b) => a + b, 0) / syl.length + .45 * clamp(r)) * moved * moved;
+  const flow = .5 + .5 * clamp(r / .6); // 아무렇게나 뻥긋거리면 글자마다는 얼추 맞아도 흐름이 안 맞는다
+  const raw = (.55 * syl.reduce((a, b) => a + b, 0) / syl.length + .45 * clamp(r)) * moved * moved * flow;
   const wild = Math.max(...got.map(x => Math.max(0, x.o - .95) * 1.4 + Math.max(0, Math.abs(x.w) - .95)));
   return { score: Math.round(100 * clamp(clamp(raw) ** 1.2 * 1.03)), silly: Math.round(10 * clamp(wild * 1.5) * moved), syl: syl.map(x => x * moved), lag };
 }

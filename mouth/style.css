@@ -1,3 +1,7 @@
+@font-face{font-family:"Jua";font-display:swap;src:url(vendor/jua-korean.woff2) format("woff2");unicode-range:U+1100-11FF,U+3130-318F,U+AC00-D7A3}
+@font-face{font-family:"Jua";font-display:swap;src:url(vendor/jua-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF,U+2212}
+@font-face{font-family:"IBM Plex Sans KR";font-display:swap;src:url(vendor/plex-korean.woff2) format("woff2");unicode-range:U+1100-11FF,U+3130-318F,U+AC00-D7A3}
+@font-face{font-family:"IBM Plex Sans KR";font-display:swap;src:url(vendor/plex-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF,U+2212}
 /* 물속이라 밝은 화면·어두운 화면 모두 같은 색을 쓴다 */
 :root{color-scheme:light;--blue:#0066cc;--deep:#00478f;--ink:#10243a;--soft:#5b6b7c;--paper:#fff;--red:#c5283d;--show:"Jua","IBM Plex Sans KR",sans-serif}
 *{box-sizing:border-box;min-width:0}

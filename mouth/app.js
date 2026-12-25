@@ -1,5 +1,5 @@
-import { speak, at, measure, restOf, toMouth, judge, fromFriend } from './mouth.js?v=3';
-import { water, fish } from './fish.js?v=3';
+import { speak, at, measure, restOf, toMouth, judge, fromFriend } from './mouth.js?v=4';
+import { water, fish } from './fish.js?v=4';
 
 const WORDS = ['메리 크리스마스', '떡국 먹자', '배고파 죽겠어', '빨리 와', '나 먼저 간다', '여보세요', '오이 우유 아우', '뽀뽀해 줘', '이거 얼마예요',
   '산타 할아버지', '엄마 나 왔어', '용돈 주세요', '아이 추워', '방학이다', '우리 오빠 바보', '마요네즈', '아 배불러', '오리 꽥꽥', '코 고는 소리', '너 뭐 하냐',
@@ -104,13 +104,13 @@ function fail(e) {
   closeCam(); sessionStart();
   S.them = { kind: 'fish', mouth: () => SHUT };
   const cams = e instanceof NoCam;
-  const why = !cams ? '얼굴 읽는 파일을 못 받았어. 인터넷을 확인하고 다시 해 줘'
+  const why = !cams && brain ? '게임이 꼬였어. 처음부터 다시 해 줘' : !cams ? '얼굴 읽는 파일을 못 받았어. 인터넷을 확인하고 다시 해 줘'
     : e.message === 'NotFoundError' ? '이 기기에서 카메라를 못 찾았어'
       : e.message === 'NotReadableError' ? '다른 앱이 카메라를 쓰고 있어. 그 앱을 끄고 다시 해 줘'
         : window.claude ? '카메라가 막혀 있어. 클로드 앱 안에서는 안 열리니까, 크롬이나 삼성 인터넷으로 이 페이지를 열고 카메라를 허락해 줘'
           : inApp ? '카톡이나 인스타 안에서 열면 카메라가 막힐 수 있어. 크롬, 삼성 인터넷, 사파리로 열어 줘'
             : '카메라가 막혀 있어. 주소창 옆 단추를 눌러 카메라를 허용으로 바꾸고 다시 해 줘';
-  screen('fail', 'solo', '', `<h2>${cams ? '카메라가 안 열려' : '준비를 못 끝냈어'}</h2><p class="err">${why}</p>${cams && kakao ? `<a class="go" href="kakaotalk://web/openExternal?url=${encodeURIComponent(location.href)}">바깥 브라우저로 열기</a>` : ''}<button class="${cams && kakao ? 'alt' : 'go'}" id="back">처음으로</button>`);
+  screen('fail', 'solo', '', `<h2>${cams ? '카메라가 안 열려' : brain ? '잠깐 멈췄어' : '준비를 못 끝냈어'}</h2><p class="err">${why}</p>${cams && kakao ? `<a class="go" href="kakaotalk://web/openExternal?url=${encodeURIComponent(location.href)}">바깥 브라우저로 열기</a>` : ''}<button class="${cams && kakao ? 'alt' : 'go'}" id="back">처음으로</button>`);
   $('back').onclick = home;
 }
 
@@ -240,8 +240,11 @@ async function copy(q, where, hide) {
       const j = judge(q, r.got), face = funniest(r);
       return { ...j, points: Math.min(100, j.score + j.silly), shots: r.shots, face };
     }
+    drop(r.shots);
   }
 }
+/** 다 쓴 컷을 바로 비운다. 아이폰은 캔버스를 너무 많이 들고 있으면 그리기를 멈춘다 */
+function drop(shots, keep) { for (const s of shots) if (s.img !== keep) s.img.width = s.img.height = 0; }
 function funniest({ got, shots }) {
   const odd = t => { const m = at(got, t); return m.o + Math.abs(m.w) * .8; };
   return shots.reduce((a, b) => odd(b.t) > odd(a.t) ? b : a).img;
@@ -267,7 +270,7 @@ async function solo() {
     const r = await copy(q, where, i >= HIDE_FROM);
     cuts.push({ word, points: r.points, face: r.face });
     screen('result', '', where, `<div class="score"><b>${r.points}점</b><small>입모양 ${r.score}${r.silly ? `, 망가짐 +${r.points - r.score}` : ''}</small></div>${letters(q, r)}<button class="go" id="next">${i + 1 < ROUNDS ? '다음' : '네 컷 보기'}</button>`);
-    replay(q, r); await tap('next'); endReplay();
+    replay(q, r); await tap('next'); endReplay(); drop(r.shots, r.face);
   }
   closeCam();
   const total = Math.round(cuts.reduce((s, c) => s + c.points, 0) / cuts.length), old = +store.get('mouth:best') || 0;
@@ -293,6 +296,7 @@ async function party(n) {
     replay(q, r); await tap('open');
     panel.innerHTML = `<h2>${esc(word)}</h2><div class="row"><button class="alt" id="no">못 맞혔어</button><button class="go" id="yes">맞혔어 +30</button></div>`;
     const hit = await tap('yes', 'no') === 'yes'; endReplay();
+    S.them = { kind: 'fish', mouth: () => SHUT }; drop(r.shots, r.face); drop(q.clip);
     points[b] = r.points + (hit ? 30 : 0);
     cuts.push({ word, points: points[b], face: r.face, name: who(b) });
   }
@@ -302,11 +306,12 @@ async function party(n) {
   await ending(cuts, `${top} 승리`, `<div class="rank">${order.map(([p, w]) => `<span>${w} ${p}점</span>`).join('')}</div>`, () => party(n));
 }
 async function ask(a, where, deck) {
-  let word = deck.pop();
+  const draw = () => deck.pop() ?? shuffled(WORDS)[0];
+  let word = draw();
   for (let note = '남들은 화면 보지 마'; ;) {
     S.me = { kind: 'live' }; S.loop = null;
     screen('ask', 'mine', where, `<p>${who(a)}이 이 말을 입모양으로 내. ${note}</p><input id="say" maxlength="14" autocomplete="off" aria-label="문제로 낼 말" value="${esc(word)}"><div class="row"><button class="alt" id="other">다른 말</button><button class="go" id="shoot">찍기</button></div>`);
-    if (await tap('other', 'shoot') === 'other') { word = deck.pop() ?? shuffled(WORDS)[0]; continue; }
+    if (await tap('other', 'shoot') === 'other') { word = draw(); continue; }
     word = $('say').value.trim() || word;
     screen('ask', 'mine', where, `<h2>입 다물고 준비</h2><p>${esc(word)}</p>`);
     await countdown();
@@ -315,12 +320,13 @@ async function ask(a, where, deck) {
     S.play = { t0: now(), dur: sec };
     const r = await perform(sec, true); S.play = null;
     const q = fromFriend(r.got);
-    if (!q || r.shots.length < 4) { note = '입이 거의 안 움직였어. 더 크게'; continue; }
+    if (!q || r.shots.length < 4) { drop(r.shots); note = '입이 거의 안 움직였어. 더 크게'; continue; }
     q.clip = r.shots;
     S.them = { kind: 'clip', shots: q.clip, t0: q.t0 }; S.loop = { t0: now(), dur: q.dur };
     screen('ask', 'solo', where, `<h2>이렇게 나가</h2><div class="row"><button class="alt" id="redo">다시 찍기</button><button class="go" id="use">이걸로 내기</button></div>`);
     const pick = await tap('redo', 'use'); S.loop = null;
     if (pick === 'use') return { word, q };
+    S.them = { kind: 'fish', mouth: () => SHUT }; drop(q.clip);
     note = '이번엔 더 크게';
   }
 }

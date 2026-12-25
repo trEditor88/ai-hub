@@ -97,7 +97,7 @@
     put(e, x, y - h.bow * s * 62, s, h.bow * 1.3, 1 + breathe - h.squash * .1);
   }
   // 첫 화면 가족사진: [나이, x, 발끝 y]
-  const FAMILY = [[45, 72, 212], [66, 182, 206], [27, 290, 212], [14, 66, 278], [92, 184, 282], [3, 292, 278]], LINE = FAMILY.map(f => f[0]);
+  const FAMILY = [[55, 72, 212], [70, 182, 206], [27, 290, 212], [14, 66, 278], [92, 184, 282], [3, 292, 278]], LINE = FAMILY.map(f => f[0]);
   function scene(now) {
     for (const f of [...tweens]) f(now);
     cx.setTransform(1, 0, 0, 1, 0, 0); cx.fillStyle = INK.pal.wall; cx.fillRect(0, 0, cv.width, cv.height);

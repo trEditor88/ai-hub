@@ -49,9 +49,11 @@ button:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
 #reset{position:fixed;box-shadow:0 2px 8px #1c223033}
 #toast{position:fixed;left:50%;transform:translate(-50%,-100%);width:max-content;max-width:min(480px,calc(100% - 24px));background:var(--paper);border-radius:12px;padding:10px 18px;font:400 25px/1.12 "Nanum Pen Script","Gothic A1",cursive;text-align:center;text-wrap:balance;word-break:keep-all;pointer-events:none;opacity:0;box-shadow:0 6px 20px #1c223040;transition:opacity .25s}
 #toast.on{opacity:1}
-#title{position:fixed;left:max(24px,6vw);top:clamp(24px,8vh,90px);width:min(430px,calc(100% - 48px))}
+/* 글자를 3D 캔버스 위에 바탕 없이 두지 않는다. 삼성 인터넷 강제 다크가 글자색만 밝게 뒤집어서 하늘색 위에서 안 보인다. 종이 바탕이 같이 뒤집히면 읽힌다. */
+#title{position:fixed;left:max(16px,6vw);top:clamp(16px,6vh,90px);width:min(430px,calc(100% - 32px));background:var(--paper);border-radius:6px;padding:16px 18px 18px;box-shadow:0 14px 40px #1c223040}
+#title button:not(.main){background:#e4eefb;color:var(--pen)}
 h1{margin:0;font-weight:800;font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-.045em;word-break:keep-all}
-#title p{margin:14px 0 18px;font-size:17px;word-break:keep-all;max-width:17em}
+#title p{margin:10px 0 14px;font-size:16px;word-break:keep-all}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 #title small{display:block;margin-top:12px;font-size:14px}
 #sheet{position:fixed;left:50%;transform:translateX(-50%);width:min(500px,calc(100% - 24px));max-height:calc(100% - 80px);overflow:auto;padding:16px 20px 20px;border-radius:6px;box-shadow:0 14px 40px #1c223066;background:var(--paper);-webkit-user-select:text;user-select:text}
@@ -79,7 +81,7 @@ h1{margin:0;font-weight:800;font-size:clamp(42px,6.4vw,76px);line-height:1.02;le
 @keyframes st{from{opacity:0;transform:rotate(-12deg) scale(2.2)}}
 #back{position:fixed;top:66px;left:50%;transform:translateX(-50%);box-shadow:0 2px 10px #1c223040}
 #wait{position:fixed;inset:0;display:grid;place-items:center;background:var(--b);font-weight:800;font-size:20px;padding:24px;text-align:center}
-@media(max-width:600px){#time span{display:none}#bar{gap:8px;padding-inline:12px 4px}#hint{padding:0 10px}#title{top:28px;left:24px}h1{font-size:50px}#sheet{padding:12px 14px 16px}#sheet h2{font-size:19px;white-space:nowrap}#sheet .main{padding:0 14px}#look{padding:0 8px;white-space:nowrap}.week #log{grid-template-columns:1fr}.week #log p{font-size:21px;padding:3px 0 2px 26px}.week #log p::before{top:5px;width:14px;height:14px}.week #log h3{margin-top:7px}#stamp{width:82px;height:82px;font-size:17px}}
+@media(max-width:600px){#time span{display:none}#bar{gap:8px;padding-inline:12px 4px}#hint{padding:0 10px}#title{top:16px;left:16px}h1{font-size:46px}#sheet{padding:12px 14px 16px}#sheet h2{font-size:19px;white-space:nowrap}#sheet .main{padding:0 14px}#look{padding:0 8px;white-space:nowrap}.week #log{grid-template-columns:1fr}.week #log p{font-size:21px;padding:3px 0 2px 26px}.week #log p::before{top:5px;width:14px;height:14px}.week #log h3{margin-top:7px}#stamp{width:82px;height:82px;font-size:17px}}
 @media(max-height:480px){#title p{max-width:15em!important}h1{font-size:40px}#title{top:18px}#title p{margin:8px 0 12px;font-size:15px}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important}}
 </style>

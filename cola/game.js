@@ -172,6 +172,23 @@ const G = { mode: '', n: clamp(store.get('n', 4), 1, 8), p: 0, quota: RULE.quota
 let screen = 'home', big = 0
 const who = i => `${i + 1}번`
 
+// 단추 바탕을 캔버스로 칠한다. 아래쪽 6px 는 두께.
+function plates () {
+  const r = Math.min(devicePixelRatio || 1, 3)
+  document.querySelectorAll('.go,#people button').forEach(b => {
+    let c = b.querySelector('.plate')
+    if (!c) { c = document.createElement('canvas'); c.className = 'plate'; b.append(c) }
+    const w = b.offsetWidth, h = b.offsetHeight, g = c.getContext('2d')
+    if (!w) return
+    c.width = w * r; c.height = h * r; g.scale(r, r)
+    if (!b.classList.contains('go')) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 1.5, 0, 7); return g.stroke() }
+    g.fillStyle = '#6d0613'; g.beginPath(); g.roundRect(0, 6, w, h - 6, 16); g.fill()
+    const f = g.createLinearGradient(0, 0, 0, h); f.addColorStop(0, '#d81428'); f.addColorStop(1, '#b90c1f')
+    g.fillStyle = f; g.beginPath(); g.roundRect(0, 0, w, h - 6, 16); g.fill()
+  })
+}
+addEventListener('resize', plates)
+document.fonts?.ready.then(plates)
 function show (name, title, sub, html) {
   screen = name
   document.body.dataset.s = name
@@ -181,6 +198,7 @@ function show (name, title, sub, html) {
   $('rank').hidden = true
   $('bot').innerHTML = html
   $('quit').hidden = name === 'home'
+  plates()
 }
 const press = (id, fn) => { $(id).onclick = e => { sound.wake(); fn(e) } }
 // 흔드는 중에 손가락이 닿은 건 누른 걸로 치지 않는다
@@ -198,7 +216,7 @@ function home () {
     $('cnt').textContent = `${G.n}명`
     $('less').disabled = G.n <= 1; $('more').disabled = G.n >= 8
     $('bomb').disabled = G.n < 2; $('bomb').style.opacity = G.n < 2 ? 0.55 : 1
-    $('bomb').lastElementChild.textContent = G.n < 2 ? '두 명부터 할 수 있어' : '흔들고 넘겨. 네 손에서 터지면 진다'
+    $('bomb').children[1].textContent = G.n < 2 ? '두 명부터 할 수 있어' : '흔들고 넘겨. 네 손에서 터지면 진다'
   }
   const step = d => { G.n = clamp(G.n + d, 1, 8); store.set('n', G.n); draw() }
   press('less', () => step(-1)); press('more', () => step(1)); draw()
@@ -245,7 +263,7 @@ function bombTurn () {
     if (left <= 0) {
       $('title').textContent = left ? '더 흔들 거야?' : '됐어, 넘겨도 돼'
       $('sub').textContent = -left >= RULE.extraMax ? '이제 더 안 얹혀. 압력만 찬다.' : left ? `다음 사람은 ${RULE.quota - left}번 흔들어야 해.` : '더 흔들면 다음 사람한테 얹혀.'
-      $('pass').lastElementChild.textContent = '폰을 멈춰야 눌려'
+      $('pass').children[1].textContent = '폰을 멈춰야 눌려'
     }
   }
   $('big').textContent = G.quota
@@ -281,7 +299,7 @@ function bombPop () {
     if (screen !== 'boom') return
     show('boom', `${who(p)}이 터뜨렸다`, `다 합쳐 ${G.shakes}번 만에 터졌어. 지금까지 ${most}`,
       '<button class="go" id="again"><b>한 캔 더</b><span></span></button>')
-    $('again').lastElementChild.textContent = `${who(p)}부터 시작`
+    $('again').children[1].textContent = `${who(p)}부터 시작`
     $('again').onclick = () => { if (isStill()) { sound.wake(); newBomb(p) } }
   }, calmMotion ? 300 : 1300)
 }
@@ -329,13 +347,23 @@ function crazyRun () {
   }
 }
 const meters = h => h < 1 ? `${Math.round(h * 100)}cm` : `${h.toFixed(1)}m`
+// 아파트(90m)보다 높이 쏜 사람이 넘을 것들. 높이는 실제 값(m).
+const MARKS = [
+  { h: 139, name: '대피라미드', won: '대피라미드를' },
+  { h: 237, name: '남산타워', won: '남산타워를' },
+  { h: 330, name: '에펠탑', won: '에펠탑을' },
+  { h: 555, name: '롯데월드타워', won: '롯데월드타워를' }
+]
 function verdict (h) {
   if (h < 0.1) return '안 흔들었지? 새 캔 그대로야.'
   if (h < 0.6) return '컵에 따르다 만 수준.'
   if (h < 1.7) return '네 키도 못 넘었어.'
   if (h < 3) return '천장에 얼룩만 남겼어.'
   const f = Math.floor(h / RULE.floorM) + 1
-  if (f > 30) return '아파트 꼭대기를 넘겼어. 폰은 멀쩡해?'
+  if (f > 30) {
+    const i = MARKS.findLastIndex(m => h >= m.h), next = MARKS[i + 1]
+    return `${i < 0 ? '아파트 30층 옥상을' : MARKS[i].won} 넘겼어. ` + (next ? `${next.name}까지 ${Math.ceil(next.h - h)}m 남았어.` : '폰은 멀쩡해?')
+  }
   return `아파트 ${f}층 창문까지 닿았어.`
 }
 function launch (r) {
@@ -356,6 +384,7 @@ function launch (r) {
       $('bot').innerHTML = `<button class="go" id="next"><b></b><span></span></button>`
       $('next').firstElementChild.textContent = G.n === 1 ? '한 번 더' : last ? '순위 보기' : `${who(G.p + 1)}한테 넘겨`
       $('next').lastElementChild.textContent = `${r.shakes}번 흔듦, 평균 세기 ${r.avg.toFixed(1)}`
+      plates()
       $('next').onclick = () => {
         if (!isStill()) return
         sound.wake()
@@ -371,7 +400,13 @@ function ranking () {
   const list = [...G.scores].sort((a, b) => b.h - a.h), top = list[0].h || 1
   show('rank', `${who(list[0].p)}이 제일 셌다`, `꼴찌는 ${who(list[list.length - 1].p)}. ${verdict(list[list.length - 1].h)}`, '<button class="go" id="again"><b>다시 한 바퀴</b></button>')
   $('rank').hidden = false
-  $('rank').innerHTML = list.map(r => `<li><span>${who(r.p)}</span><i style="width:${Math.max(4, r.h / top * 100)}%"></i><b>${meters(r.h)}</b></li>`).join('')
+  $('rank').innerHTML = list.map(r => `<li><span>${who(r.p)}</span><canvas style="width:${Math.max(6, r.h / top * 100)}%"></canvas><b>${meters(r.h)}</b></li>`).join('')
+  document.querySelectorAll('#rank canvas').forEach(c => {
+    const w = c.width = c.offsetWidth * 2, x = c.getContext('2d')
+    c.height = 68
+    x.fillStyle = '#fff4e2'; x.beginPath(); x.roundRect(0, 0, w, 68, [0, 34, 34, 0]); x.fill()
+    x.fillStyle = '#3b1609'; x.beginPath(); x.roundRect(0, 0, w - 14, 68, [0, 30, 30, 0]); x.fill()
+  })
   press('again', newCrazy)
 }
 
@@ -437,12 +472,37 @@ const fx = (() => {
     }
     drawDrops(dt, 1900)
   }
+  // 넘은 것 가운데 가장 높은 것 하나를 실제 비율로 그린다. x: 가운데, y: 땅, k: 1m 의 픽셀
+  function landmark (m, x, y, k) {
+    const poly = (col, pts) => { g.fillStyle = col; g.beginPath(); pts.forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo'](x + a * k, y - b * k)); g.fill() }
+    const box = (col, a, b, w, h) => poly(col, [[a - w / 2, b], [a + w / 2, b], [a + w / 2, b + h], [a - w / 2, b + h]])
+    if (m.h === 139) {
+      poly('#d9c08a', [[-115, 0], [0, 139], [115, 0]]); poly('#b3965f', [[0, 139], [115, 0], [-22, 0]])
+    } else if (m.h === 237) {                     // 가는 기둥, 전망대, 철탑
+      poly('#c9d5e0', [[-9, 0], [9, 0], [6.5, 100], [-6.5, 100]]); poly('#93a7ba', [[2, 0], [9, 0], [6.5, 100], [2, 100]])
+      poly('#eef3f7', [[-9, 98], [9, 98], [18, 108], [18, 128], [12, 135], [-12, 135], [-18, 128], [-18, 108]]); box('#5b88b3', 0, 112, 36, 5); box('#5b88b3', 0, 121, 36, 4)
+      for (let i = 0; i < 6; i++) box(i % 2 ? '#fff' : '#d81428', 0, 135 + i * 17, 9 - i * 1.3, 17)
+    } else if (m.h === 330) {
+      const leg = [[-62, 0], [-38, 57], [-20, 115], [-9, 190], [-4, 276], [-1.2, 300], [-1, 330]]
+      poly('#9a7650', [...leg, ...leg.map(([a, b]) => [-a, b]).reverse()])
+      g.fillStyle = css('--bg'); g.beginPath(); g.ellipse(x, y, 37 * k, 42 * k, 0, Math.PI, 0); g.fill()
+      poly(css('--bg'), [[-20, 64], [20, 64], [10, 108], [-10, 108]])
+      box('#6f5233', 0, 55, 80, 6); box('#6f5233', 0, 113, 44, 5); box('#6f5233', 0, 273, 12, 5)
+    } else {
+      poly('#cfe0ee', [[-35, 0], [35, 0], [33, 200], [22, 420], [9, 555], [3, 520], [-3, 520], [-9, 555], [-22, 420], [-33, 200]])
+      poly('#8eaac4', [[4, 0], [35, 0], [33, 200], [22, 420], [9, 555], [4, 520]])
+      for (let i = 1; i < 12; i++) box('#6f93b5', 0, i * 40, 66 - Math.max(0, i - 5) * 4.6, 2.5)
+    }
+    g.fillStyle = '#fff'; g.font = '600 14px "IBM Plex Sans KR",sans-serif'; g.textAlign = 'center'; g.fillText(`${m.name} ${m.h}m`, x, y - m.h * k - 9)
+  }
   function fountain (t, dt) {
     const p = clamp(t * 1000 / job.dur, 0, 1), m = job.h * (1 - (1 - p) ** 2.4)
     if (p < 1) job.step(m); else if (!job.over) { job.over = true; job.end() }
     // 솟는 만큼 멀어진다. 화면에 담기는 높이(m)는 늘 물줄기보다 조금 크다.
     const ground = H * 0.80, view = Math.max(3.4, m * 1.12), top = H * 0.24, px = (ground - top) / view, Y = v => ground - v * px
-    const bx = W * 0.62, bw = Math.max(W * 0.3, Math.min(W * 0.46, 12 * px)), F = 3 * px
+    const mark = MARKS.findLast(k => job.h >= k.h)
+    if (mark) landmark(mark, W * 0.77, ground, px)
+    const bx = W * (mark ? 0.46 : 0.62), bw = mark ? Math.max(W * 0.08, 24 * px) : Math.max(W * 0.3, Math.min(W * 0.46, 12 * px)), F = 3 * px
     // 아파트
     const roof = Y(90)
     g.fillStyle = '#d8e4ee'; g.fillRect(bx, Math.max(-10, roof), bw, ground - Math.max(-10, roof))
@@ -455,10 +515,10 @@ const fx = (() => {
         g.fillStyle = f * 3 + 1 < wet ? '#3b1609' : '#5b88b3'
         g.fillRect(bx + bw * (0.17 + k * 0.275), y, bw * 0.2, 1.4 * px)
       }
-      const every = F > 26 ? 1 : F > 12 ? 2 : 5
-      if ((f + 1) % every === 0) { g.fillStyle = '#fff'; g.font = '600 13px "IBM Plex Sans KR",sans-serif'; g.textAlign = 'right'; g.fillText(`${f + 1}층`, bx - 7, Y(f * 3 + 1.2)) }
+      const every = mark ? 30 : F > 26 ? 1 : F > 12 ? 2 : 5
+      if ((f + 1) % every === 0) { g.fillStyle = '#fff'; g.font = '600 13px "IBM Plex Sans KR",sans-serif'; g.textAlign = 'right'; mark ? (g.textAlign = 'center', g.fillText('30층', bx + bw / 2, Y(90) - 12)) : g.fillText(`${f + 1}층`, bx - 7, Y(f * 3 + 1.2)) }
     }
-    g.fillStyle = document.documentElement.dataset.theme === 'dark' ? '#002f63' : '#003a7a'; g.fillRect(0, ground, W, H)
+    g.fillStyle = css('--deep'); g.fillRect(0, ground, W, H)
     // 사람(1.7m)
     const hx = W * 0.09, hh = 1.7 * px
     if (hh > 9) {
@@ -477,21 +537,26 @@ const fx = (() => {
     }
     drawDrops(dt, 620)
     // 글자 자리는 비워 둔다
-    g.fillStyle = getComputedStyle(document.body).backgroundColor; g.fillRect(0, 0, W, H * 0.19)
+    g.fillStyle = css('--bg'); g.fillRect(0, 0, W, H * 0.19)
     // 발밑의 캔
     if (cans[0].naturalWidth) g.drawImage(cans[0], cx - 22, ground - 52, 44, 65)
   }
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
+  let still = false                        // 가만히 있는 배경은 한 번만 칠한다
+  function room () { g.fillStyle = css('--bg'); g.fillRect(0, 0, W, H); g.fillStyle = css('--deep'); g.fillRect(0, H * 0.62, W, H) }
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { still = false })
+  addEventListener('resize', () => { still = false })
   const start = (k, j) => { size(); kind = k; job = j; drops = []; t0 = last = performance.now() }
   // 분수는 글자 뒤에, 거품도 글자 뒤에 깔린다
   c.style.zIndex = 0; $('app').style.zIndex = 1
   return {
     flood: () => start('flood'),
     fountain: (h, dur, step, end) => start('fountain', { h, dur, step, end }),
-    clear () { kind = ''; drops = []; g.clearRect(0, 0, W, H) },
+    clear () { kind = ''; drops = []; still = false },
     frame (now) {
-      if (!kind) return
+      if (!kind) { if (!still) { still = true; room() } return }
       const dt = Math.min(0.05, (now - last) / 1000); last = now
-      g.clearRect(0, 0, W, H)
+      g.fillStyle = css('--bg'); g.fillRect(0, 0, W, H)
       ;(kind === 'flood' ? flood : fountain)((now - t0) / 1000, dt)
     }
   }
@@ -502,7 +567,10 @@ function loop () {
   G.tick?.(now)
   if (screen === 'shake') {
     const pass = $('pass')
-    if (pass) pass.hidden = !($('big').textContent.startsWith('+') && isStill())
+    if (pass) {
+      const hide = !($('big').textContent.startsWith('+') && isStill())
+      if (pass.hidden !== hide) { pass.hidden = hide; plates() }
+    }
   }
   look.x *= 0.86; look.y *= 0.86; big *= 0.86
   const k = calmMotion ? 0 : 1

@@ -91,8 +91,15 @@ function begin() {
   const memo = g.day === MEMO; cur = { a, b, diffs: diffs.map(d => ({ ...d, found: false })), left: LIMIT, used: 0, miss: 0, hints: 0, lock: 0, tick: 0, taps: [], idle: 0, memo, peek: 0, peeks: 0 };
   $('day').textContent = DAYS[g.day]; $('hint').disabled = false; $('hint').innerHTML = memo ? `어제 보기<small>−${PEEK}초</small>` : `힌트<small>−${HINT}초</small>`; slots(); clock();
   Object.assign(to, HOME); view.az = wrap(view.az); splitTo = memo ? 0 : 1; solo = 1; tags(); layout(); snd.page();
+  const pr = g.prog; if (pr && Array.isArray(pr.found) && pr.left <= LIMIT) { // 하던 판 이어서
+    Object.assign(cur, { left: +pr.left || 0, used: +pr.used || 0, miss: pr.miss | 0, hints: pr.hints | 0, peeks: pr.peeks | 0 });
+    for (const d of cur.diffs) if (pr.found.includes(d.key)) { d.found = true; d.fresh = (pr.fresh || []).includes(d.key); d.pop = 1; ring('', i => spotOf(d.key, i)); }
+    slots(); clock(); if (cur.diffs.every(d => d.found)) { mode = 'done'; $('hint').disabled = true; setTimeout(finish, 700); } return;
+  }
   if (g.week === 1 && g.day === 1) say(touch ? '돌리고, 벌려서 당기고, 다른 데를 누르기' : '끌어서 돌리고, 휠로 당기고, 다른 데를 누르기', 5); else if (memo) say('어제 교실 사진이 없다. 기억으로 찾기', 5); else if (g.day === 0) say('주말 사이 4개가 달라졌다', 4); else if (g.week === 1 && g.day === 3) say('오늘은 안 바뀐 것도 수상하다', 4);
 }
+// 그날 하던 판(남은 시간·찾은 것)도 저장한다. 새로고침으로 시계가 다시 차지 않게.
+function keep() { if (!cur || mode !== 'play' && mode !== 'done') return; G.prog = { left: cur.left, used: cur.used, miss: cur.miss, hints: cur.hints, peeks: cur.peeks, found: cur.diffs.filter(d => d.found).map(d => d.key), fresh: cur.diffs.filter(d => d.fresh).map(d => d.key) }; store.set({ game: G }); }
 function slots() { $('slots').innerHTML = cur.diffs.slice().sort((a, b) => (b.found - a.found)).map(d => `<i class="${d.found ? 'on' : d.late ? 'late' : ''}"></i>`).join(''); const n = cur.diffs.filter(d => d.found).length; $('slots').setAttribute('aria-label', `${cur.diffs.length}개 중 ${n}개 찾음`); }
 function clock() { const t = Math.max(0, Math.ceil(cur.left)); $('clock').textContent = `${t / 60 | 0}:${String(t % 60).padStart(2, '0')}`; $('time').classList.toggle('low', t <= 15); }
 function pay(n) { cur.left -= n; cur.used += n; const e = $('cost'); e.textContent = `−${n}초`; e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); clock(); }
@@ -106,7 +113,7 @@ function tap(i, x, y, pad) {
   const now = performance.now(); cur.taps = [...cur.taps.filter(t => now - t < 3500), now]; if (cur.taps.length > 2) { cur.lock = 2; cur.taps = []; say('찍지 말고 보기', 2); }
 }
 function find(d) {
-  d.found = true; const id = idOf(d), sn = seen(); if (!sn[id]) { d.fresh = true; store.set({ seen: { ...sn, [id]: 1 } }); } const n = cur.diffs.filter(q => q.found).length; wipe('look'); ring('go', i => spotOf(d.key, i)); snd.found(n - 1); say(d.text, 3.6); slots(); d.pop = 0; anim = 1;
+  d.found = true; const id = idOf(d), sn = seen(); if (!sn[id]) { d.fresh = true; store.set({ seen: { ...sn, [id]: 1 } }); } const n = cur.diffs.filter(q => q.found).length; wipe('look'); ring('go', i => spotOf(d.key, i)); snd.found(n - 1); say(d.text, 3.6); slots(); d.pop = 0; anim = 1; keep();
   if (n === cur.diffs.length) { mode = 'done'; $('hint').disabled = true; setTimeout(finish, calm ? 900 : 1900); }
 }
 const FACE = { front: .5, back: Math.PI - .5, window: Math.PI / 2 - .45, hall: -Math.PI / 2 + .45 };
@@ -114,7 +121,7 @@ function face(key) { const b = spotOf(key, 1); if (b.zone !== 'floor') to.az = v
 function hint() { if (mode !== 'play' || split !== splitTo) return; if (cur.memo) { if (cur.peek > 0) return; cur.peeks++; pay(PEEK); cur.peek = PEEK_LEN; solo = 0; tags(); snd.page(); $('toast').classList.remove('on'); dirty = 3; return; } const d = cur.diffs.find(d => !d.found); cur.hints++; snd.hint(); pay(HINT); face(d.key); wipe('look'); ring('look', i => spotOf(d.key, i)); $('toast').classList.remove('on'); }
 function bell() { mode = 'done'; $('hint').disabled = true; snd.bell(); wipe('look'); cur.peek = 0; splitTo = 1; tags(); say('조회 종이 쳤다', 2.4); const miss = cur.diffs.filter(d => !d.found); miss.forEach(d => d.late = true); slots(); setTimeout(() => { face(miss[0].key); miss.forEach(d => ring('late go', i => spotOf(d.key, i))); }, 900); setTimeout(finish, 3600); }
 function finish() {
-  const g = G; g.history.push(cur.diffs.map(({ key, text, found, fresh }) => ({ key, text, found, fresh }))); g.lost += Math.min(LIMIT, cur.used); g.first ??= { ...(g.day === 0 ? cur.b : cur.a) }; g.state = { ...cur.b }; g.todo = null; const was = g.day; g.day++; const over = g.day > 4; cur.peek = 0; splitTo = 1; tags(was);
+  const g = G; g.history.push(cur.diffs.map(({ key, text, found, fresh }) => ({ key, text, found, fresh }))); g.lost += Math.min(LIMIT, cur.used); g.first ??= { ...(g.day === 0 ? cur.b : cur.a) }; g.state = { ...cur.b }; g.todo = null; g.prog = null; const was = g.day; g.day++; const over = g.day > 4; cur.peek = 0; splitTo = 1; tags(was);
   mode = 'sheet'; $('sheet').classList.toggle('week', over); if (over) $('slots').hidden = $('time').hidden = $('hint').hidden = true; layout(); store.set({ game: over ? nextWeek(g) : g }); Object.assign(to, { ...HOME, az: view.az, el: view.el });
   if (over) report(); else { const all = cur.diffs.every(d => d.found), cnt = cur.diffs.filter(d => d.found).length; $('sh').innerHTML = `${DAYS[g.day - 1]} 일지<small>${cur.memo ? (cur.peeks ? `${cnt}개 찾음, 어제를 ${cur.peeks}번 봄` : all ? '어제를 안 보고 다 찾음' : `${cnt}개 찾음`) : all ? `${Math.round(cur.used)}초 만에 다 찾음` : `${cnt}개 찾음`}</small>`; $('log').innerHTML = lines(cur.diffs) + (g.day === MEMO ? '<p class="note">내일은 어제 교실 사진이 없다. 넘어가기 전에 <b>교실 보기</b>로 오늘 교실을 눈에 담아 두기.</p>' : ''); $('next').textContent = `${DAYS[g.day]}로`; $('end').hidden = true; }
   $('sheet').hidden = false; $('sheet').scrollTop = 0; $('toast').classList.remove('on'); snd.page(); $('next').focus({ preventScroll: true });
@@ -167,7 +174,7 @@ const lift = e => { if (!P.delete(e.pointerId)) return; pinch = null; if (e.type
 cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift); addEventListener('contextmenu', e => e.target === cv && e.preventDefault());
 cv.addEventListener('wheel', e => { e.preventDefault(); if (mode !== 'title') zoomAt(Math.exp(-clamp(e.deltaY, -120, 120) * .0022), e.clientX, e.clientY, which(e.clientX, e.clientY)); }, { passive: false });
 addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || mode === 'title') return; const k = { ArrowLeft: () => to.az -= .3, ArrowRight: () => to.az += .3, ArrowUp: () => to.el += .15, ArrowDown: () => to.el -= .15, '+': () => to.zoom *= 1.3, '=': () => to.zoom *= 1.3, '-': () => to.zoom /= 1.3, h: hint, 'ㅗ': hint, 0: () => Object.assign(to, { zoom: 1, px: 0, py: 0 }) }[e.key]; if (k) { k(); limit(); if (e.key.startsWith('Arrow') && $('sheet').hidden) e.preventDefault(); } });
-addEventListener('resize', size); addEventListener('blur', () => P.clear()); document.addEventListener('visibilitychange', () => { last = 0; dirty = 3; });
+addEventListener('resize', size); addEventListener('pagehide', () => mode === 'play' && keep()); addEventListener('blur', () => P.clear()); document.addEventListener('visibilitychange', () => { last = 0; dirty = 3; });
 cv.addEventListener('webglcontextlost', e => e.preventDefault()); cv.addEventListener('webglcontextrestored', () => { S.forEach(s => s.room && bake(s)); dirty = 5; });
 
 /* ---------- 매 장면 ---------- */
@@ -180,7 +187,7 @@ function step(dt) {
   const k = 1 - Math.exp(-dt * 13); for (const n in view) { const d = to[n] - view[n]; if (Math.abs(d) > .0004) { view[n] += d * k; dirty = Math.max(dirty, 1); } else if (d) { view[n] = to[n]; dirty = Math.max(dirty, 1); } }
   $('reset').hidden = to.zoom < 1.15 || mode === 'title'; walls(dt);
   if (mode === 'play' && split === splitTo) {
-    cur.left -= dt; cur.used += dt; if (cur.lock > 0) cur.lock -= dt; const t = Math.ceil(cur.left); if (t !== cur.tick) { cur.tick = t; clock(); if (t <= 10 && t > 0) snd.tick(); } if (cur.left <= 0) bell();
+    cur.left -= dt; cur.used += dt; if (cur.lock > 0) cur.lock -= dt; const t = Math.ceil(cur.left); if (t !== cur.tick) { cur.tick = t; clock(); keep(); if (t <= 10 && t > 0) snd.tick(); } if (cur.left <= 0) bell();
   }
   if (cur && anim) { anim = 0; for (const d of cur.diffs) if (d.pop < 1) { d.pop = Math.min(1, d.pop + dt / .55); anim = 1; const s = 1 + Math.sin(d.pop * Math.PI * 2.5) * .28 * (1 - d.pop); for (const q of S) for (const g of q.room.movers[d.key] || []) { q.room.boxes[d.key].box.getCenter(tv); g.scale.setScalar(s); g.position.copy(tv).multiplyScalar(1 - s); } dirty = 2; } }
 }
@@ -195,7 +202,7 @@ function loop(t) {
 /* ---------- 시작 ---------- */
 const saved = store.get(), kept = window.claude?.hot?.data?.game || saved.game;
 G = kept?.state && kept.base && kept.day <= 4 ? kept : firstWeek(); try { window.claude?.hot?.snapshot?.(() => ({ game: G })); } catch { }
-function titleText() { const s = store.get(), n = Object.keys(s.seen || {}).length; $('start').textContent = G.day > G.from || G.week > 1 ? `${G.week > 1 ? G.week + '주차 ' : ''}${DAYS[G.day]}부터` : '시작'; $('fresh').hidden = G.day <= G.from; $('albumB').textContent = `일지 모음 ${Math.min(n, TOTAL)}/${TOTAL}`; $('best').hidden = !s.clean; $('best').textContent = `참 잘했어요 ${s.clean || 0}번`; }
+function titleText() { const s = store.get(), n = Object.keys(s.seen || {}).length; $('start').textContent = G.prog ? '하던 판 이어서' : G.day > G.from || G.week > 1 ? `${G.week > 1 ? G.week + '주차 ' : ''}${DAYS[G.day]}부터` : '시작'; $('fresh').hidden = G.day <= G.from; $('albumB').textContent = `일지 모음 ${Math.min(n, TOTAL)}/${TOTAL}`; $('best').hidden = !s.clean; $('best').textContent = `참 잘했어요 ${s.clean || 0}번`; }
 titleText();
 S[1].room = null; $('title').hidden = false; $('wait').hidden = true; size(); setRoom(0, G.state, []); requestAnimationFrame(loop);
 window.__game = { S, view, to, ren, EVENTS, ROOM, setRoom, draw, step, begin, tap, box2, spotOf, T, cam, rects: () => rects, get G() { return G; }, set G(v) { G = v; }, get cur() { return cur; }, get mode() { return mode; }, set dirty(v) { dirty = v; }, set split(v) { split = splitTo = v; layout(); } };

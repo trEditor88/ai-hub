@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>콜라 폭탄</title>
+<meta name="claude:search" content="폰이 콜라 캔이 되는 흔들기 게임. 친구끼리 한 대를 돌려 가며 흔들다가 자기 차례에 터지면 지는 폭탄 돌리기와, 10초 동안 미친 듯이 흔들어 콜라를 아파트 몇 층까지 쏘는지 겨루는 판이 있다. 파란 바탕에 큰 빨간 캔, 터지면 화면이 콜라로 잠긴다. 파티 게임, 벌칙 게임, 폰 흔들기, shake game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="color-scheme" content="light dark"><!-- 삼성 인터넷이 어두운 화면에서 색을 멋대로 뒤집지 않게 -->
+<meta name="theme-color" content="#0066cc">
+<meta property="og:title" content="콜라 폭탄">
+<meta property="og:description" content="폰을 흔들어. 네 손에서 터지면 진다.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://treditor88.github.io/ai-hub/cola/">
+<meta property="og:image" content="https://treditor88.github.io/ai-hub/cola/og.jpg">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#0066cc;--deep:#004a99;--ink:#fff;--cola:#3b1609;--foam:#fff4e2}
+:root[data-theme=dark]{--bg:#00438a;--deep:#002f63}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#00438a;--deep:#002f63}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;word-break:keep-all}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 "IBM Plex Sans KR",system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:none}
+h1,h2,.num,button b{font-family:"Black Han Sans","IBM Plex Sans KR",sans-serif;font-weight:400;line-height:1.05;margin:0}
+p{margin:0}
+[hidden]{display:none!important}
+
+/* 바닥: 캔이 놓인 자리 */
+#floor{position:fixed;inset:62% 0 0;background:var(--deep)}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#app{position:relative;height:100%;max-width:560px;margin:auto;padding:16px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:8px;text-align:center}
+#top{min-height:92px;padding-inline:44px;display:grid;align-content:start;justify-items:center;gap:6px}
+#title{font-size:clamp(34px,10.5vw,52px);text-wrap:balance}
+#sub{max-width:24em;text-wrap:balance}
+#mid{position:relative;display:grid;place-items:center}
+#stand{position:absolute;inset:0;margin:auto;height:100%;max-height:470px;max-width:100%;aspect-ratio:720/1066}
+#can,#can img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#can{transform-origin:50% 100%;will-change:transform}
+#can img{opacity:0}#can img.on{opacity:1}
+#shadow{position:absolute;left:8%;right:-6%;bottom:-1%;height:8%;border-radius:50%;background:radial-gradient(closest-side,#001a3acc 45%,#001a3a00)}
+#big{position:absolute;inset:0;display:grid;place-content:center;font-size:clamp(110px,40vw,190px);color:#fff;-webkit-text-stroke:10px var(--deep);paint-order:stroke fill;pointer-events:none}
+#bot{min-height:132px;display:grid;align-content:end;gap:10px}
+.corner{position:absolute;top:12px;width:44px;height:44px;border:0;border-radius:50%;background:none;color:#fff;padding:10px;z-index:2}
+.corner svg{width:24px;height:24px;display:block;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#quit{left:8px}#mute{right:8px}
+
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.go{min-height:60px;border:0;border-radius:16px;background:#fff;color:#0059b3;padding:12px 18px;font-size:22px;box-shadow:0 5px 0 #00336b}
+.go:active{transform:translateY(4px);box-shadow:0 1px 0 #00336b}
+.go b{font-size:clamp(20px,6.2vw,25px);display:block}
+.go span{font-size:15px;color:#2b4a6b;display:block;margin-top:3px}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.row .go{padding:14px 12px;text-align:left;display:grid;align-content:start}
+.line{min-height:44px;border:0;background:none;text-decoration:underline;text-underline-offset:4px}
+#people{display:flex;align-items:center;justify-content:center;gap:10px}
+#people button{width:48px;height:48px;border-radius:50%;border:2px solid #fff;background:none;font-size:26px;line-height:1}
+#people button:disabled{opacity:.35}
+#people output{font:400 28px/1 "Black Han Sans",sans-serif;min-width:3.2em}
+#note a{color:#fff;font-weight:600}
+#note{font-size:15px;background:var(--deep);border-radius:12px;padding:10px 14px}
+#rank{list-style:none;margin:0;padding:0;display:grid;gap:10px;text-align:left}
+#rank li{display:grid;grid-template-columns:3.2em minmax(0,1fr) auto;align-items:center;gap:10px;font-size:18px}
+#rank i{display:block;height:34px;border-radius:0 17px 17px 0;background:var(--cola);border-right:7px solid var(--foam);min-width:12px}
+#rank b{font:400 21px/1 "Black Han Sans",sans-serif}
+#mid #rank{position:absolute;inset:auto 0;top:50%;transform:translateY(-50%)}
+
+/* 터진 화면과 발사 화면은 콜라색 위에 글자가 온다 */
+body[data-s=boom] .go,body[data-s=launch] .go{box-shadow:0 5px 0 #1d0903}
+body[data-s=boom] #floor,body[data-s=launch] #floor,body[data-s=boom] #stand,body[data-s=launch] #stand,body[data-s=rank] #stand{visibility:hidden}
+body[data-s=launch] #mid{align-items:start}
+body[data-s=boom] #top{padding-top:27vh;gap:14px}
+body[data-s=boom] #title{font-size:clamp(40px,12.5vw,60px)}
+body[data-s=launch] #top{text-shadow:0 2px 0 #00336b}
+
+@media(max-height:560px){#top{min-height:0}#title{font-size:28px}#big{font-size:96px}#bot{min-height:70px}#sub{font-size:14px}}
+@media(max-height:460px) and (orientation:landscape){body[data-s=boom] #top{padding-top:0;align-content:center}#app{max-width:none;grid-template:"t m" auto "b m" 1fr/1fr 1fr}#top{grid-area:t}#mid{grid-area:m}#bot{grid-area:b}}
+</style>
+</head>
+<body data-s="home">
+<div id="floor"></div>
+<div id="app">
+  <button class="corner" id="quit" aria-label="처음으로" hidden><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+  <button class="corner" id="mute" aria-label="소리 끄기" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h4l5 4v-13l-5 4z"/><path id="wave" d="M16.5 9a4 4 0 010 6M19 6.5a8 8 0 010 11"/><path id="slash" d="M17 9.5l5 5M22 9.5l-5 5" hidden/></svg></button>
+  <div id="top"><h1 id="title">콜라 폭탄</h1><p id="sub">이 폰이 콜라 캔이야. 흔들면 압력이 찬다.</p></div>
+  <div id="mid">
+    <div id="stand">
+      <div id="shadow"></div>
+      <div id="can" role="img" aria-label="콜라 캔. 절대 흔들지 마시오"><img src="can0.webp" alt="" width="720" height="1066"></div>
+    </div>
+    <div id="big" class="num" aria-live="off"></div>
+    <ol id="rank" hidden></ol>
+  </div>
+  <div id="bot"></div>
+</div>
+<canvas id="fx"></canvas>
+<script src="game.js?v=1"></script>
+</body>
+</html>

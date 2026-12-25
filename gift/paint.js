@@ -1,6 +1,6 @@
 // 삼성 인터넷의 강제 다크는 CSS 색과 SVG 를 멋대로 뒤집고, 뒤집지 말라는 선언(color-scheme)도 무시한다.
 // 캔버스와 밝은 글자만 그대로 둔다. 그래서 그림·바탕·단추·어두운 글자를 전부 캔버스로 칠한다.
-import { sock, coalIn, GOODS, eyeMark, C } from './art.js?v=2';
+import { sock, coalIn, GOODS, eyeMark, C } from './art.js?v=3';
 
 const DARK = '#17352C', GOLD = '#F4B942';
 const PAGE = { pass: DARK, hide: DARK, peek: DARK, boom: GOLD };

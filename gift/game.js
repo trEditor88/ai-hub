@@ -1,6 +1,6 @@
-import { GOODS } from './art.js?v=2';
-import { load, paint, rope, artSock, coal, eye } from './paint.js?v=2';
-import * as R from './rules.js?v=2';
+import { GOODS } from './art.js?v=3';
+import { load, paint, rope, artSock, coal, eye } from './paint.js?v=3';
+import * as R from './rules.js?v=3';
 
 const $ = s => document.querySelector(s);
 const body = document.body, head = $('#head'), stage = $('#stage'), foot = $('#foot');
@@ -13,6 +13,23 @@ const store = { get(k) { try { return JSON.parse(localStorage.getItem('nunchi:' 
 let names = (Array.isArray(store.get('names')) ? store.get('names') : []).filter(x => typeof x === 'string' && x.trim()).slice(0, R.MAX);
 let score = [], fooled = [], round = 0, total = 0, r = null, goods = [];
 let run = 0; // '그만' 을 누르면 바뀌어서, 돌던 연출이 스스로 멈춘다
+
+/* 하던 판 저장. 새로고침·뒤로 가기·화면 닫힘에 점수가 안 날아가게 걸음마다 남긴다.
+   꽝 자리도 들어 있지만 이어 할 때 화면에는 안 나온다: 숨기는 중이었으면 산타 확인부터 다시, 그 뒤면 다 같이 보는 화면으로만 돌아간다 */
+let firstSanta = 0, saw = false; // saw: 지금 차례인 사람이 벌써 자기 양말을 봤다
+const save = phase => store.set('game', { v: 1, t: Date.now(), phase, names, score, fooled, round, total, firstSanta, goods, r, saw });
+const forget = () => store.set('game', null);
+function saved() {
+  const g = store.get('game');
+  try {
+    const n = g.names.length, seat = x => Number.isInteger(x) && x >= 0 && x < n, nums = a => a.length === n && a.every(x => Number.isInteger(x) && x >= 0);
+    const ok = g.v === 1 && Date.now() - g.t < (g.phase === 'end' ? 36e5 : 864e5) && ['pass', 'table', 'boom', 'end'].includes(g.phase) &&
+      n >= R.MIN && n <= R.MAX && g.names.every(x => typeof x === 'string' && x) && nums(g.score) && nums(g.fooled) && g.total === R.roundsFor(n) && g.round >= 0 && g.round < g.total && seat(g.firstSanta) &&
+      GOODS.every((_, i) => g.goods.includes(i)) && g.r.n === n && seat(g.r.santa) && g.r.at.length === n && new Set(g.r.at).size === n && g.r.at.every(seat) &&
+      g.r.order.length === n - 1 && g.r.order.every(seat) && g.r.turn >= 0 && g.r.turn < n && (g.phase === 'pass' || (seat(g.r.bad) && seat(g.r.hidAt))) && [...g.r.moves.flatMap(m => [m.who, m.other]), ...g.r.peeks.flatMap(p => [p.who, p.box])].every(seat);
+    return ok ? g : null;
+  } catch { return null; }
+}
 
 /* 소리 */
 let ac = null, loud = store.get('sound') !== false;
@@ -40,7 +57,13 @@ soundLabel();
 /* 수다 떠는 동안 화면이 안 꺼지게 */
 let lock = null;
 const awake = async () => { try { if (r && !document.hidden && (!lock || lock.released)) lock = await navigator.wakeLock?.request('screen'); } catch { /* 못 켜도 됨 */ } };
-document.addEventListener('visibilitychange', awake);
+document.addEventListener('visibilitychange', () => { awake(); if (document.hidden) cover(); });
+addEventListener('pagehide', () => cover());
+// 다른 앱에 갔다 오거나 뒤로 갔다 오면 폰이 딴 사람 손에 있을 수 있다. 비밀 화면은 덮어 둔다
+function cover() {
+  if (body.dataset.at === 'hide') askSanta();
+  else if (body.dataset.at === 'peek') $('#hold')?.onpointerup();
+}
 
 /* 양말 걸기 */
 const ROWS = { 1: [1], 2: [2], 3: [2, 1], 4: [2, 2], 5: [3, 2], 6: [3, 3], 7: [2, 3, 2], 8: [3, 2, 3] };
@@ -66,7 +89,8 @@ function hang(o) {
   stage.innerHTML = '<canvas class="rope" aria-hidden="true"></canvas>' + o.at.map((b, s) => {
     const p = L.pos[s], pick = o.pick && !(o.not === s), tag = pick ? 'button' : 'div';
     return `<${tag} class="sock${pick && o.wig ? ' pick' : ''}${o.wig && o.not === s ? ' dim' : ''}" data-seat="${s}" data-box="${b}" ${pick ? `aria-label="${esc(o.label ? o.label(s) : o.who[s] + ' 양말')}"` : ''} style="--x:${p.x}px;--y:${p.y}px;--w:${L.w}px;--d:${-(b * 1.3) % 5}s"><span>${artSock(b, o.inside?.(s))}${o.marks?.has(b) ? `<span class="badge">${eye}</span>` : ''}</span></${tag}>`;
-  }).join('') + o.who.map((n, s) => `<div class="name${o.on === s ? ' on' : ''}" ${o.on === s ? 'data-plate="cream" data-ink="#C9362C"' : ''} data-seat="${s}" style="--x:${L.pos[s].cx}px;--y:${L.pos[s].name}px;--mw:${L.mw}px">${o.santa === s ? '<b data-plate="green" data-r="6">산타</b>' : ''}<i>${esc(n)}</i></div>`).join('');
+  }).join('') + o.who.map((n, s) => `<div class="name${o.on === s ? ' on' : ''}" ${o.on === s ? 'data-plate="cream" data-ink="#C9362C"' : ''} data-seat="${s}" style="--x:${L.pos[s].cx}px;--y:${L.pos[s].name}px;--mw:${L.mw}px"><i>${esc(n)}</i></div>${o.santa === s ? `<b class="santa" data-plate="field" data-r="6" style="--x:${L.pos[s].x}px;--y:${L.pos[s].y + L.w * .42}px">산타</b>` : ''}`).join('');
+  stage.querySelectorAll('.name i').forEach(e => { for (let z = 18; z >= 13 && e.scrollWidth > e.clientWidth; z--) e.parentElement.style.fontSize = z + 'px'; }); // 긴 이름은 줄여서라도 다 보이게
   if (o.pick) stage.querySelectorAll('button.sock').forEach(b => { b.onclick = () => o.pick(+b.dataset.seat); });
   rope(stage.querySelector('.rope'), stage.clientWidth, stage.clientHeight, L.ropes);
   paint(stage);
@@ -117,10 +141,12 @@ function start() {
   firstSanta = Math.floor(Math.random() * names.length);
   nextRound();
 }
-let firstSanta = 0;
 function nextRound() {
   r = R.newRound(names.length, (firstSanta + round) % names.length);
-  goods = shuffle([...GOODS.keys()]);
+  goods = shuffle([...GOODS.keys()]); saw = false;
+  save('pass'); askSanta();
+}
+function askSanta() {
   awake();
   const S = names[r.santa];
   pass(S, '이번 산타. 꽝을 숨길 거야', `나 ${S} 맞아`, hideScreen);
@@ -149,9 +175,10 @@ function hideScreen() {
 const marks = () => new Set(r.peeks.map(p => p.box));
 function board(extra = {}) { return hang({ at: r.at, who: names, on: R.done(r) ? -1 : R.actor(r), santa: r.santa, marks: marks(), ...extra }); }
 function table(note) {
+  save('table');
   if (R.done(r)) return ready(note);
   const p = R.actor(r), last = R.isLast(r);
-  show('table', `${names[p]} 차례`, note || '');
+  show('table', `${names[p]} 차례`, [note, last && '마지막은 보기 없이 고르기만'].filter(Boolean).join('. '));
   board();
   setButtons([last ? ['그대로 두기', () => { R.keep(r); table(`${R.eun(names[p])} 그대로 뒀어`); }] : ['몰래 보기', peekScreen], ['바꾸기', choose, 'two']]);
 }
@@ -165,7 +192,7 @@ async function doSwap(p, s) {
   const id = run, a = sockAt(p), b = sockAt(s);
   stage.querySelectorAll('button.sock').forEach(x => { x.onclick = null; x.classList.remove('pick'); });
   a.classList.remove('dim'); foot.innerHTML = '';
-  R.swap(r, s); snd.swap();
+  R.swap(r, s); save('table'); snd.swap();
   if (!calm) {
     const P = e => [parseFloat(e.style.getPropertyValue('--x')), parseFloat(e.style.getPropertyValue('--y'))], [A, B] = [P(a), P(b)];
     const fly = (e, f, t, up) => e.animate([{ transform: `translate(${f[0]}px,${f[1]}px)` }, { transform: `translate(${(f[0] + t[0]) / 2}px,${(f[1] + t[1]) / 2 + up}px) scale(1.12)`, offset: .5 }, { transform: `translate(${t[0]}px,${t[1]}px)` }], { duration: 620, easing: 'ease-in-out', fill: 'forwards' });
@@ -182,16 +209,17 @@ function peekScreen() {
   stage.innerHTML = `<button id="hold" aria-label="누르고 있는 동안 양말 속 보기">${artSock(box, bad ? 'bad' : goods[box])}<small></small></button>`;
   paint(stage);
   const h = $('#hold'), t = h.querySelector('small');
-  let seen = false;
-  const fin = off => setButtons([['다 봤어', () => { R.peek(r); table(`${R.eun(names[p])} 자기 거 봤어. 표정 잘 봐`); }, '', off]]);
-  fin(true);
-  const on = e => { e.preventDefault(); h.classList.add('out'); t.textContent = bad ? '꽝이야. 티 내지 마' : '꽝 아니야. 티 내지 마'; if (!seen) { seen = true; } };
-  const off = () => { if (!h.classList.contains('out')) return; h.classList.remove('out'); t.textContent = ''; if (seen) fin(false); };
+  const fin = off => setButtons([['다 봤어', peeked, '', off]]);
+  setButtons([['안 볼래', () => table()]]); // 잘못 눌렀으면 보기 전까지는 돌아갈 수 있다
+  const on = e => { e.preventDefault(); h.classList.add('out'); t.textContent = bad ? '꽝이야. 티 내지 마' : '꽝 아니야. 티 내지 마'; if (!saw) { saw = true; save('table'); fin(true); } };
+  const off = () => { if (!h.classList.contains('out')) return; h.classList.remove('out'); t.textContent = ''; fin(false); };
   h.onpointerdown = e => { try { h.setPointerCapture(e.pointerId); } catch { /* 없어도 됨 */ } on(e); };
   h.onpointerup = h.onpointercancel = h.onlostpointercapture = h.onblur = off;
   h.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') on(e); };
   h.onkeyup = off; h.oncontextmenu = e => e.preventDefault();
 }
+
+function peeked() { const p = R.actor(r); saw = false; R.peek(r); table(`${R.eun(names[p])} 자기 거 봤어. 표정 잘 봐`); }
 
 /* 다 같이 열기 */
 function ready(note) {
@@ -227,22 +255,27 @@ const tally = () => `<div class="tally" data-ink="#231A18">${names.map((x, i) =>
 function boom() {
   const L = R.loser(r), c = R.cost(r);
   score[L] += c; if (L !== r.santa) fooled[r.santa]++;
-  snd.boom(); try { navigator.vibrate?.([60, 40, 260]); } catch { /* 없어도 됨 */ }
-  const end = round + 1 >= total;
+  save('boom'); snd.boom(); try { navigator.vibrate?.([60, 40, 260]); } catch { /* 없어도 됨 */ }
+  showBoom();
+}
+function showBoom() {
+  const L = R.loser(r), end = round + 1 >= total;
   show('boom', '', '', [[end ? '결과 보기' : '다음 판', () => { round++; end ? finish() : nextRound(); }]]);
   stage.innerHTML = `<div class="boom"><div class="big" data-ink="#C9362C">꽝</div><div class="who"><div class="out">${artSock(r.at[L], 'bad')}</div></div><h1 data-ink="#231A18">${esc(names[L])}</h1><p data-ink="#231A18">${esc(R.story(r, names))}</p>${tally()}</div>`;
   paint(stage); stage.querySelector('.boom').classList.add('go'); // 칠한 다음에 움직여야 글자 자리가 맞다
 }
 
+const count = k => k ? (k > 5 ? coal + '×' + k : coal.repeat(k)) : '없음';
+
 /* 끝 */
 function finish() {
+  round = total - 1; save('end');
   const max = Math.max(...score), worst = names.filter((_, i) => score[i] === max);
   const fm = Math.max(...fooled), liar = names.filter((_, i) => fooled[i] === fm);
   const list = names.map((x, i) => ({ x, i })).sort((a, b) => score[b.i] - score[a.i]);
   const title = worst.length === names.length ? '다 같이 꽝' : `오늘의 꽝 ${worst.length < 3 ? worst.join(', ') : worst.length + '명'}`;
-  round = total - 1;
-  show('end', title, fm && liar.length === 1 ? `제일 잘 숨긴 산타는 ${liar[0]}` : '', [['한 번 더', start], ['사람 바꾸기', home, 'two']]);
-  stage.innerHTML = `<ul class="end">${list.map(({ x, i }) => `<li class="${score[i] === max ? 'last' : ''}"><span class="sk">${artSock(i)}</span><i>${esc(x)}</i><b>${score[i] ? (score[i] > 5 ? coal + '×' + score[i] : coal.repeat(score[i])) : '없음'}</b></li>`).join('')}</ul>`;
+  show('end', title, fm && liar.length === 1 ? `제일 잘 숨긴 산타는 ${liar[0]}` : '', [['한 번 더', start], ['사람 바꾸기', () => { forget(); home(); }, 'two']]);
+  stage.innerHTML = rows(list.map(({ x, i }) => `<li class="${score[i] === max ? 'last' : ''}"><span class="sk">${artSock(i)}</span><i>${esc(x)}</i><b>${count(score[i])}</b></li>`).join(''));
   paint(stage);
   $('#round').textContent = '';
 }
@@ -250,7 +283,23 @@ function finish() {
 let quitT = 0;
 $('#quit').onclick = () => { // 실수로 눌러도 안 끝나게 두 번
   const q = $('#quit');
-  if (quitT) { clearTimeout(quitT); quitT = 0; q.textContent = '그만'; return home(); }
+  if (quitT) { clearTimeout(quitT); quitT = 0; q.textContent = '그만'; forget(); return home(); }
   q.textContent = '한 번 더 누르면 끝'; quitT = setTimeout(() => { quitT = 0; q.textContent = '그만'; }, 2200);
 };
-load().then(home);
+
+/* 하던 판이 있으면 */
+const rows = list => `<ul class="end">${list}</ul>`;
+function offer(g) {
+  show('resume', '하던 판이 있어', `${g.total}판 중 ${g.round + 1}판째`, [['이어 하기', () => {
+    ({ names, score, fooled, round, total, firstSanta, goods, r, saw } = g); store.set('names', names); awake();
+    if (g.phase === 'pass') askSanta(); else if (g.phase === 'boom') showBoom(); else if (saw) peeked(); else table('하던 데부터 이어서');
+  }], ['새로 하기', home, 'two']]);
+  stage.innerHTML = rows(g.names.map((x, i) => `<li><span class="sk">${artSock(i)}</span><i>${esc(x)}</i><b>${count(g.score[i])}</b></li>`).join(''));
+  paint(stage);
+}
+load().then(() => {
+  const g = saved();
+  if (!g) return home();
+  if (g.phase !== 'end') return offer(g);
+  ({ names, score, fooled, round, total, firstSanta, goods, r } = g); finish();
+});

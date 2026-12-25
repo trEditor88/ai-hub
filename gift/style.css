@@ -6,7 +6,6 @@
 #bg{position:fixed;inset:0;width:100%;height:100%;z-index:-2}
 [data-plate],[data-ink]{position:relative;isolation:isolate}
 [data-ink]{color:transparent!important}
-[data-ink] [data-plate=green]{color:var(--cream)}
 .plate{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overscroll-behavior:none}
@@ -21,7 +20,7 @@ button{cursor:pointer;touch-action:manipulation}
 header{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;flex:none}
 header button{padding:10px;font-size:16px;opacity:.85}
 #round{font-size:16px;opacity:.85}
-body[data-at=boom] header>*,body[data-at=home] #quit,body[data-at=peek] #quit,body[data-at=hide] #quit{visibility:hidden}
+body[data-at=boom] header>*,body[data-at=home] #quit,body[data-at=resume] #quit,body[data-at=peek] #quit,body[data-at=hide] #quit{visibility:hidden}
 
 #head{flex:none;text-align:center;padding:4px 18px 0;min-height:88px}
 h1{font:400 34px/1.2 BH,DH,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
@@ -54,7 +53,7 @@ body[data-at=home] h1{font-size:54px;line-height:1.1}
 .name[data-plate]{position:absolute}
 .name{transform:translate(calc(var(--x) - 50%),var(--y));white-space:nowrap;padding:3px 12px;border-radius:99px;font-size:19px;display:flex;align-items:center;gap:5px;max-width:var(--mw);line-height:1.3}
 .name i{font-style:normal;overflow:hidden;text-overflow:ellipsis}
-.name b{flex:none;font-weight:400;font-size:14px;color:var(--cream);border-radius:6px;padding:0 5px}
+.santa{position:absolute!important;left:0;top:0;transform:translate(calc(var(--x) - 2px),var(--y));font-weight:400;font-size:14px;line-height:1.5;color:var(--cream);padding:0 5px}
 .inside{transform:translateY(75%);transition:transform .32s cubic-bezier(.3,1.5,.5,1)}
 .out .inside{transform:none}
 

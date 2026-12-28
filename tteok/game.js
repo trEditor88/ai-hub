@@ -258,7 +258,7 @@
     setMain('한 그릇 더', `+${add}살`, () => turn(false)); if (!G.bowls) $('main').firstChild.textContent = '한 그릇 먹기';
     const more = $('more'); more.textContent = ''; more.className = '';
     const q = btn('그만 먹기', quit); q.disabled = G.age < 1; more.append(q);
-    if (n.kind === 'nag' && G.toilet) more.append(btn('화장실 찬스', () => turn(true)));
+    if (n.kind === 'nag' && G.toilet) more.append(btn('화장실 찬스', () => turn(true), '잔소리 한 번 피하기'));
     stageEl.setAttribute('aria-label', `${G.age}살 떡국 떡. ${$('hint').textContent}`);
   }
   function say(t, bad) { const s = $('say'); s.textContent = t; s.className = bad ? 'bad' : ''; s._since = 0; s.hidden = !t }
@@ -353,6 +353,7 @@
   let asking = null; // 같은 이름이 이미 있을 때: 같은 사람인지 묻는 중
   function openShare() { asking = null; $('close').textContent = '닫기'; $('line').textContent = shareLine; $('name').value = myName; $('send').textContent = '링크 보내기'; $('share').showModal() }
   const openShare0 = () => { asking = null; $('line').textContent = shareLine; $('send').textContent = '링크 보내기'; $('close').textContent = '닫기' };
+  const ROOM = '단톡방이면 제일 나중에 올라온 링크로 먹어. 그래야 한 상에 모여.'; // 상은 링크 안에만 있어서 옛 링크로 먹으면 갈라진다
   async function send() {
     myName = T.cleanName($('name').value); $('name').value = myName;
     if (!myName) { $('name').focus(); $('send').textContent = '이름부터 적어 줘'; return }
@@ -360,8 +361,9 @@
     if (asking && t && asking === t.id) { claim(t.id); asking = null; $('line').textContent = shareLine; $('close').textContent = '닫기' }
     else if (t) { asking = t.id; $('line').textContent = `이 상에 ${t.name}, ${t.age}살이 벌써 있어. 너야?`; $('send').textContent = '응, 나야'; $('close').textContent = '아니, 이름 바꿀게'; return }
     store.set('name', myName); const url = link(); save(); showRank(rankRows());
-    if (navigator.share) { try { await navigator.share({ text: shareLine, url }); $('share').close(); return } catch (e) { if (e && e.name === 'AbortError') return } }
-    const text = shareLine + '\n' + url; let ok = false;
+    const say = shareLine + '\n' + ROOM; // 받는 사람이 읽어야 해서 창이 아니라 보내는 글에 붙인다
+    if (navigator.share) { try { await navigator.share({ text: say, url }); $('share').close(); return } catch (e) { if (e && e.name === 'AbortError') return } }
+    const text = say + '\n' + url; let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true } catch { const t = document.createElement('textarea'); t.value = text; $('share').append(t); t.select(); try { ok = document.execCommand('copy') } catch { ok = false } t.remove() }
     $('send').textContent = ok ? '복사했어. 붙여 넣으면 돼' : '복사가 막혔어. 위 주소를 길게 눌러';
     if (!ok) $('line').textContent = text;

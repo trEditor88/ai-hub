@@ -5,6 +5,7 @@
 import { mulberry32 } from './world.js';
 import { MILITARY } from './sprites_military.js';
 import { corp } from './sprites_corp.js';
+import { civic } from './sprites_civic.js';
 
 const TAU = Math.PI * 2;
 import { CAP } from './cap3d.js';
@@ -119,7 +120,7 @@ export function pool(K, g, x, y, a, b, color) {
 
 // ───────── 소품 ─────────
 const FLOWER = [[350, 74, 60], [44, 90, 62], [285, 48, 66], [12, 80, 60], [330, 58, 78], [0, 0, 96]];
-function props(K, g, P) {
+export function props(K, g, P) {
   const { D, box, bits, lamp } = K, fine = D >= 6;
   const S = {
     K, g, P,
@@ -194,7 +195,7 @@ function props(K, g, P) {
       if (CAP.on) { const q = CAP.find([P(cx, cy)]); if (q) CAP.lathe(q[0][0], q[0][1], prof.map(([z, r]) => [z + q[0][2], r]), c); return; }
       const [x, y] = P(cx, cy), R = Math.max(...prof.map((q) => q[1])), top = prof[prof.length - 1], q = g.createLinearGradient(x - R, 0, x + R, 0);
       q.addColorStop(0, hsl(c[0], c[1], c[2] - 4)); q.addColorStop(0.3, hsl(c[0], c[1], c[2] + 9)); q.addColorStop(0.62, hsl(c[0], c[1], c[2] - 7)); q.addColorStop(1, hsl(c[0], c[1], c[2] - 30));
-      g.beginPath(); g.ellipse(x, y, prof[0][1], prof[0][1] / 2, 0, 0, Math.PI);
+      g.beginPath(); g.ellipse(x, y - prof[0][0], prof[0][1], prof[0][1] / 2, 0, 0, Math.PI);
       for (const [z, r] of prof) g.lineTo(x - r, y - z);
       g.ellipse(x, y - top[0], top[1], top[1] / 2, 0, Math.PI, 0, true);
       for (let k = prof.length - 1; k >= 0; k--) g.lineTo(x + prof[k][1], y - prof[k][0]);
@@ -238,7 +239,7 @@ export function facility(K, g, P, type, def, out) {
   const { D, box, cyl, roof, windows, bits, lamp, shadow } = K, fine = D >= 6, mid = D >= 4;
   const tree = (x, y, s, k, z = 0) => K.tree(g, (u, v, q = 0) => P(u, v, q + z), x, y, s, k);
   const S = props(K, g, P), kind = DRAW[type] || MILITARY[type] || (def.art && (DRAW[def.art.k] || MILITARY[def.art.k]));
-  if (corp(K, g, P, S, type, def, out)) return true;
+  if (civic(K, g, P, S, type, def, out) || corp(K, g, P, S, type, def, out)) return true;
   if (!kind) return false;
   kind({ K, D, g, P, S, box, cyl, roof, windows, tree, bits, lamp, shadow, fine, mid, def, type, a: def.art || {}, w: def.w, h: def.h }, out);
   return true;

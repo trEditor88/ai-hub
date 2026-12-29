@@ -44,6 +44,7 @@ export class Emergency {
     dt *= F; this.t += dt;
     if ((this.scan -= dt) <= 0) { this.scan = 0.15; this.watch(game, w); }
     this.hot.clear(); this.stop.clear();
+    for (const c of this.calls.values()) if (c.over && !c.lost && !c.calm) this.recall(c);
     for (let k = this.units.length - 1; k >= 0; k--) if (!this.drive(this.units[k], dt, w)) this.units.splice(k, 1);
     for (const c of this.calls.values()) this.work(c, dt, game);
   }
@@ -51,16 +52,20 @@ export class Emergency {
   watch(game, w) {
     const live = new Set(), fresh = [];
     for (const b of w.buildings) if (b.burning) { live.add(b.id); if (!this.calls.has(b.id)) fresh.push(b); }
+    // 갈 수 있는 차가 없었거나 오던 길이 끊긴 불: 그사이 전기나 길이 돌아왔는지 다시 알아본다
+    for (const c of this.calls.values()) if (!c.over && c.water < 1 && this.t >= c.again && live.has(c.b.id) && (w.cov.fire[w.idx(c.b.x, c.b.y)] > 0.25 ? !c.units.some((u) => u.type !== 'ambulance') : !c.units.length)) fresh.push(c.b);
     if (fresh.length) {
       // 끌 수 있는 불(소방 범위 안)부터. 범위 밖에는 구급차만 가므로 자리를 따로 센다
       const covered = (b) => w.cov.fire[w.idx(b.x, b.y)] > 0.25;
-      let fire = 0, med = 0, sent = 0;
+      let fire = 0, med = 0, sent = 0, tries = 0;
       for (const c of this.calls.values()) if (c.units.some((u) => u.type !== 'ambulance')) fire++; else if (c.units.length) med++;
       for (const b of fresh.sort((p, q) => covered(q) - covered(p))) {
-        if (sent >= 4) break;
+        if (sent >= 4 || tries >= 8) break;
         if (covered(b) ? fire >= MAX_CALLS : med >= MAX_CALLS / 3) continue;
-        this.dispatch(game, w, b); sent++;
-        if (covered(b)) fire++; else med++;
+        tries++;
+        const n = this.dispatch(game, w, b); // 아무도 못 나간 불은 자리를 차지하지 않는다
+        if (n.fire) fire++; else if (n.health) med++;
+        if (n.fire + n.health) sent++;
       }
     }
     for (const [id, c] of this.calls) {
@@ -71,11 +76,13 @@ export class Emergency {
 
   // 불난 건물 앞 도로에서 바깥으로 퍼지며 소방서·병원을 찾는다 → 가장 가까운 곳과 길을 한 번에 안다
   dispatch(game, w, b) {
-    const call = { b, units: [], water: 0, wet: 0, rest: 0, over: false, lost: false, slots: new Map() };
-    this.calls.set(b.id, call);
-    if (b.door < 0 || !w.road[b.door]) return;
+    const sent = { fire: 0, health: 0 };
+    let call = this.calls.get(b.id);
+    if (!call) this.calls.set(b.id, call = { b, units: [], water: 0, wet: 0, rest: 0, over: false, lost: false, calm: false, slots: new Map(), again: 0, wait: 0.6 });
+    call.again = this.t + (call.wait = Math.min(6, call.wait * 1.6));
+    if (b.door < 0 || !w.road[b.door]) return sent;
     const covered = w.cov.fire[w.idx(b.x, b.y)] > 0.25, big = b.w * b.h > 3 || b.level > 2;
-    const need = { fire: covered ? (big || b.w * b.h > 1 ? 2 : 1) : 0, health: 1 }, posts = new Map();
+    const need = { fire: covered ? (big || b.w * b.h > 1 ? 2 : 1) : 0, health: call.units.length ? 0 : 1 }, posts = new Map();
     for (const s of game.facilities()) {
       const kind = s.def.cover;
       if ((kind !== 'fire' && kind !== 'health') || s === b || s.burning || !s.powered || s.door < 0) continue;
@@ -88,7 +95,7 @@ export class Emergency {
       const i = q[h], x = i % W, y = (i / W) | 0;
       for (const p of posts.get(i) || []) {
         const kind = p[0].def.cover;
-        while (need[kind] > 0 && p[1] > 0 && this.send(call, p[0], i, from, kind, w)) { need[kind]--; p[1]--; }
+        while (need[kind] > 0 && p[1] > 0 && this.send(call, p[0], i, from, kind, w)) { need[kind]--; p[1]--; sent[kind]++; }
       }
       if (dist[i] >= REACH) continue;
       for (const [dx, dy] of DIRS) {
@@ -98,19 +105,24 @@ export class Emergency {
       }
     }
     if (call.units.some((u) => u.type !== 'ambulance')) game.crews.set(b.id, 1);
+    return sent;
   }
 
   send(call, home, start, from, kind, w) {
     const path = [start];
     while (from[path[path.length - 1]] !== path[path.length - 1]) path.push(from[path[path.length - 1]]);
-    if (path.length === 1) { // 소방서와 불난 집이 같은 도로 칸을 쓴다: 옆 칸에서 들어온다
-      const x = start % W, y = (start / W) | 0;
-      for (const [dx, dy] of DIRS) if (path.length < 2 && w.inb(x + dx, y + dy) && w.road[w.idx(x + dx, y + dy)]) path.unshift(w.idx(x + dx, y + dy));
-      if (path.length < 2) return false;
-    }
+    // 소방서가 불난 집과 같은 도로 칸을 쓰거나 바로 옆이면 길이 모자란다: 그만큼 뒤로 물러난 칸에서 들어온다 (먼저 온 차가 적은 쪽으로)
+    const used = (j) => call.slots.get(j) || 0, back = () => {
+      const x = path[0] % W, y = (path[0] / W) | 0; let best = -1;
+      for (const [dx, dy] of DIRS) { if (!w.inb(x + dx, y + dy)) continue; const j = w.idx(x + dx, y + dy); if (w.road[j] && !path.includes(j) && (best < 0 || used(j) < used(best))) best = j; }
+      if (best >= 0) path.unshift(best);
+      return best >= 0;
+    };
+    if (path.length === 1 && !back()) return false;
     // 같은 길로 오는 차는 한 칸씩 뒤에 선다
-    const lane = path[path.length - 2], slot = call.slots.get(lane) || 0, stop = path.length - 1 - slot;
-    if (stop < 1) return false;
+    const lane = path[path.length - 2], slot = used(lane);
+    while (path.length < slot + 2) if (!back()) return false;
+    const stop = path.length - 1 - slot;
     call.slots.set(lane, slot + 1);
     const trucks = call.units.filter((u) => u.type !== 'ambulance').length, big = call.b.w * call.b.h > 3 || call.b.level > 2;
     const type = kind === 'health' ? 'ambulance' : trucks === (big ? 0 : 1) ? 'ladder' : 'pump';
@@ -126,7 +138,7 @@ export class Emergency {
     u.t += dt;
     const gone = () => { const k = c.units.indexOf(u); if (k >= 0) c.units.splice(k, 1); return false; };
     if (u.wait > 0) { u.wait -= dt; return true; }
-    if (u.phase === 'work') { this.stop.add(u.i); u.ln += (0.2 - u.ln) * Math.min(1, dt * 4); return true; }
+    if (u.phase === 'work') { if (!w.road[u.i]) return gone(); this.stop.add(u.i); u.ln += (0.2 - u.ln) * Math.min(1, dt * 4); return true; }
     const end = u.phase === 'go' ? u.stop : P.length - 1, n = Math.min(P.length - 1, Math.floor(u.s)), kind = w.road[P[n]];
     if (!kind || (n + 1 < P.length && !w.road[P[n + 1]])) return gone();
     const cap = (u.phase === 'go' ? u.top : 2) * clamp(ROAD_TYPES[kind].speed || 1, 0.8, 1.5);
@@ -140,8 +152,20 @@ export class Emergency {
     if (u.siren) for (let k = -1; k < 4; k++) { const j = P[n + k]; if (j !== undefined) this.hot.add(j); }
     if (u.s < end) return true;
     if (u.phase === 'back') return gone();
+    if (u.quit) { this.leave(u); u.siren = false; return true; }
     u.phase = 'work'; u.v = 0; u.t = 0;
     return true;
+  }
+
+  // 도착하기 전에 불이 꺼졌다: 오던 차는 다음 칸에서 돌아가고, 뿌리던 차는 물을 잠근다
+  recall(c) {
+    c.calm = true;
+    if (c.water < 1) { c.water = 1; c.rest = Math.max(c.rest, 1); }
+    for (const u of [...c.units]) {
+      if (u.phase !== 'go') continue;
+      if (u.wait > 0) { c.units.splice(c.units.indexOf(u), 1); this.units.splice(this.units.indexOf(u), 1); continue; } // 아직 안 나갔다
+      u.quit = true; u.stop = Math.max(1, Math.min(u.stop, Math.ceil(u.s + 0.6)));
+    }
   }
 
   // 현장: 소방차가 하나라도 물을 뿌리면 불길이 줄고, 다 꺼지면 잔불을 정리한 뒤 돌아간다

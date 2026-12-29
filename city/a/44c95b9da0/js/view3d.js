@@ -404,7 +404,7 @@ export class View3D {
     this.cam = { x: 20, y: 0, z: 20, /* y = 보는 점의 높이 */ yaw: 45 * DEG, pitch: 30 * DEG, dist: 40 };
     this.goal = { ...this.cam };
     this.auto = false; this.todLock = null; this.time = 0;
-    this.chunks = new Map(); this.queue = []; this.syncT = 9; this.ver = -1;
+    this.chunks = new Map(); this.queue = []; this.late = false; this.syncT = 9; this.ver = -1;
     this.emitters = null; this.topY = 6;
     this.bindInput();
   }
@@ -547,12 +547,17 @@ export class View3D {
 
   // 바뀐 청크를 찾아 다시 만들 줄에 세운다
   syncChunks() {
-    const { sig, list, nx, ny } = chunkSigs(this.world);
-    this.lists = list; this.cnx = nx;
+    const { sig, site, list, nx, ny } = chunkSigs(this.world);
+    this.lists = list; this.cnx = nx; this.late = false;
     for (let k = 0; k < nx * ny; k++) {
       let c = this.chunks.get(k);
       if (!c) { c = { k, cx: k % nx, cy: (k / nx) | 0, sig: null, vao: null, ni: 0, emit: [] }; this.chunks.set(k, c); }
-      if (c.sig !== sig[k] && !c.queued) { c.queued = true; c.want = sig[k]; this.queue.push(c); } else if (c.queued) c.want = sig[k];
+      const hard = c.sig !== sig[k];
+      if (!c.queued && (hard || c.site !== site[k])) {
+        if (!hard && this.time - c.made < 5) { this.late = true; continue; } // 공사 단계만 바뀌었다: 5초에 한 번만
+        c.queued = true; this.queue.push(c);
+      }
+      if (c.queued) { c.want = sig[k]; c.wantSite = site[k]; }
     }
   }
   buildQueued(budget) {
@@ -563,7 +568,7 @@ export class View3D {
     this.queue.sort((a, b) => dist(b) - dist(a));
     while (this.queue.length && performance.now() - t0 < budget) {
       const c = this.queue.pop(), m = buildChunk(this.world, c.cx, c.cy, this.lists[c.k] || []);
-      c.queued = false; c.sig = c.want;
+      c.queued = false; c.sig = c.want; c.site = c.wantSite; c.made = this.time;
       this.freeChunk(c);
       c.ni = m.ni; c.maxY = m.maxY; c.emit = m.emit; c.x0 = m.x0; c.y0 = m.y0; c.x1 = m.x1; c.y1 = m.y1;
       if (!m.ni) { c.vao = null; continue; }
@@ -750,6 +755,7 @@ export class View3D {
     // 월드가 바뀌었으면 칸 정보와 청크를 맞춘다 (빠른 배속에서도 0.3초에 한 번까지만)
     this.syncT += dt;
     if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); this.bridge.build(this.world); }
+    else if (this.late && this.syncT > 1) { this.syncT = 0; this.syncChunks(); } // 미뤄 둔 공사 모습 (멈춰 있어도 따라잡는다)
     this.buildQueued(this.queue.length > 40 ? 14 : 5);
     const L = this.L; this.street.update(R, this.cam, this.fwd, dt, speed, L.night, this.bridge.at);
     const nBeam = this.fillCars();

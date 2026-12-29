@@ -1,7 +1,8 @@
 // 3D 보기 — 도형 목록(cap3d.js) → 삼각형. 건물 종류마다 한 번만 만들어 두고(원형), 구역(청크)마다 이어 붙여 GPU 에 올린다.
 // 좌표: X = 타일 x, Y = 위(타일 단위), Z = 타일 y.
 import { W, H, BUILDINGS } from './config.js';
-import { capture3d, zoneSprite, buildingSprite, treeSprite, ruinSprite } from './sprites.js';
+import { capture3d, zoneSprite, buildingSprite, siteSprite, buildable, treeSprite, ruinSprite } from './sprites.js';
+import { zoneVariant } from './sprites_zone.js';
 import { ruinKey } from './sprites_ruin.js';
 import { ZS, RS } from './cap3d.js';
 
@@ -236,23 +237,38 @@ export function buildingProto(b) {
   if (b.ruin) return protoOf(ruinKey(b), () => ruinSprite(b));
   if (BUILDINGS[b.type]) {
     const apt = BUILDINGS[b.type].art && BUILDINGS[b.type].art.k === 'apt', lv = apt ? b.level || 1 : 1;
-    return protoOf(`b:${b.type}:${lv}`, () => buildingSprite(b.type, false, lv));
+    return turned(b, `b:${b.type}:${lv}`, () => buildingSprite(b.type, false, lv));
   }
-  const v = b.seed % 10;
-  return protoOf(`z:${b.zone}:${b.level}:${v}`, () => zoneSprite(b.zone, b.level, v, false));
+  const v = zoneVariant(b, 6), w = b.face & 1 ? b.h : b.w, h = b.face & 1 ? b.w : b.h;
+  return turned(b, `z:${b.zone}:${b.level}:${v}:${w}x${h}`, () => zoneSprite(b.zone, b.level, v, false, w, h));
+}
+// 원형은 앞면이 +y(3D 의 +z)를 보게 만들어져 있다. face 만큼 돌린 것은 꼭짓점은 그대로 나눠 쓰고 상자·연기 자리만 옮겨 둔다.
+// 2D 그림이 옆으로 세운 건물을 x·y 를 맞바꿔 그리므로(sprites.js make) 여기서도 돌리지 않고 뒤집는다 → 두 화면의 모습이 같다
+function turned(b, key, make) {
+  let p = protoOf(key, make);
+  const w = b.face & 1 ? b.h : b.w, h = b.face & 1 ? b.w : b.h;
+  if (b.site && buildable(p)) p = protoOf(`${key}#${b.site}`, ((q) => () => siteSprite({ key, w, h, boxes: q.boxes }, b.site))(p));
+  const f = b.face | 0;
+  if (!f) return p;
+  const T = p.turn || (p.turn = []);
+  if (T[f]) return T[f];
+  const mz = f >= 2, sw = f & 1;
+  const box = ([x0, y0, x1, y1, z]) => { if (mz) [y0, y1] = [h - y1, h - y0]; return sw ? [y0, x0, y1, x1, z] : [x0, y0, x1, y1, z]; };
+  return (T[f] = { ...p, turn: null, face: f, h, boxes: p.boxes.map(box), emit: p.emit.map(([x, y, z]) => { if (mz) z = h - z; return sw ? [z, y, x] : [x, y, z]; }) });
 }
 const treeProto = (x, y) => { const v = treeHash(x, y); return protoOf(`t:${v}`, () => treeSprite(v)); };
 
 // 건물의 현재 모습을 한 수로 (바뀌면 그 청크를 다시 만든다)
-const lookOf = (b) => (b.level | 0) * 8 + (b.abandoned ? 4 : 0) + (b.powered ? 2 : 0) + (b.burning ? 1 : 0);
+const lookOf = (b) => (b.level | 0) * 8 + (b.abandoned ? 4 : 0) + (b.powered ? 2 : 0) + (b.burning ? 1 : 0) + (b.face | 0) * 64;
 
-// 청크별 서명: 건물 구성과 나무가 그대로면 같은 수
+// 청크별 서명: 건물 구성과 나무가 그대로면 같은 수. 공사 단계는 따로 센다(site) → 겉모습만 바뀐 청크는 모아서 천천히 다시 만든다 (view3d.js syncChunks)
 export function chunkSigs(world) {
-  const nx = Math.ceil(W / CHUNK), ny = Math.ceil(H / CHUNK), sig = new Int32Array(nx * ny), list = Array.from({ length: nx * ny }, () => []);
+  const nx = Math.ceil(W / CHUNK), ny = Math.ceil(H / CHUNK), sig = new Int32Array(nx * ny), site = new Int32Array(nx * ny), list = Array.from({ length: nx * ny }, () => []);
   for (const b of world.buildings) {
     const k = ((b.y / CHUNK) | 0) * nx + ((b.x / CHUNK) | 0);
     list[k].push(b);
     sig[k] = (Math.imul(sig[k] ^ (b.id * 31 + lookOf(b)), 16777619) + b.x * 131 + b.y) | 0;
+    if (b.site) site[k] = (Math.imul(site[k] ^ (b.id * 4 + b.site), 16777619) + 1) | 0;
   }
   for (const r of world.ruins) { // 잔해는 번호가 없으므로 모양과 자리로 구분한다
     const k = ((r.y / CHUNK) | 0) * nx + ((r.x / CHUNK) | 0);
@@ -261,7 +277,7 @@ export function chunkSigs(world) {
   }
   const tr = world.tree;
   for (let y = 0; y < H; y++) { const row = ((y / CHUNK) | 0) * nx; for (let x = 0; x < W; x++) if (tr[y * W + x]) { const k = row + ((x / CHUNK) | 0); sig[k] = (sig[k] + x * 7 + y * 13 + 1) | 0; } }
-  return { sig, list, nx, ny };
+  return { sig, site, list, nx, ny };
 }
 
 // 청크 하나의 꼭짓점·색인 버퍼를 만든다
@@ -287,13 +303,17 @@ export function buildChunk(world, cx, cy, blds) {
   for (const [p, ox, oz, b] of parts) {
     u.set(p.u, vo * VB);
     const dark = b && !b.powered, ab = b && b.abandoned, so = b ? b.seed % 9973 : 0;
+    const fc = p.face | 0, mz = fc >= 2, sw = fc & 1;
     for (let k = 0; k < p.n; k++) {
       const o = (vo + k) * VB, fo = o >> 2, mat = b8[o + 15];
+      if (mz) { f[fo + 2] = p.h - f[fo + 2]; b8[o + 14] = -b8[o + 14]; }
+      if (sw) { const q = f[fo], r = b8[o + 12]; f[fo] = f[fo + 2]; f[fo + 2] = q; b8[o + 12] = b8[o + 14]; b8[o + 14] = r; }
       f[fo] += ox; f[fo + 2] += oz;
       if (mat === MAT.WINS || mat === MAT.LAMP || mat === MAT.SPIN) { const si = (o + 24) >> 1; s[si] = dark || ab ? 65535 : 1 + ((s[si] + so) % 60000); }
       if (ab) { const l = (u[o + 16] * 0.3 + u[o + 17] * 0.5 + u[o + 18] * 0.2) * 0.62; u[o + 16] = l * 1.06 + u[o + 16] * 0.08; u[o + 17] = l + u[o + 17] * 0.08; u[o + 18] = l * 0.9 + u[o + 18] * 0.08; }
     }
-    for (let k = 0; k < p.idx.length; k++) idx[io + k] = p.idx[k] + vo;
+    if (mz !== !!sw) for (let k = 0; k < p.idx.length; k += 3) { idx[io + k] = p.idx[k] + vo; idx[io + k + 1] = p.idx[k + 2] + vo; idx[io + k + 2] = p.idx[k + 1] + vo; } // 한 번 뒤집었으면 삼각형의 앞뒤도 바꾼다
+    else for (let k = 0; k < p.idx.length; k++) idx[io + k] = p.idx[k] + vo;
     vo += p.n; io += p.idx.length;
   }
   return { buf, idx, nv, ni, maxY, emit, x0, y0, x1, y1 };

@@ -7,7 +7,7 @@ import { CAP } from './cap3d.js';
 
 // 벽 색 [색조, 채도, 밝기]: 주거 = 벽돌·미장, 상업 = 콘크리트, 산업 = 붉은 벽돌·철판, 시설 = 콘크리트
 const WALL = [[[34, 7, 58], [210, 6, 56], [22, 14, 54]], [[16, 34, 42], [36, 18, 62], [24, 24, 52]], [[210, 6, 56], [205, 10, 48], [34, 8, 62]], [[12, 30, 38], [205, 8, 46], [28, 20, 44]]];
-const FLAT = new Set(['park', 'plaza', 'playground', 'golf', 'lakepark', 'arboretum', 'cemetery', 'solar', 'rainwater', 'botanic']); // 원래 높은 건물이 없던 곳
+const FLAT = new Set(['park', 'plaza', 'playground', 'golf', 'lakepark', 'arboretum', 'cemetery', 'solar', 'rainwater', 'botanic', 'futsal', 'campsite', 'greenhouse', 'paddy']); // 원래 높은 건물이 없던 곳
 
 const RUIN_COUNT = (r) => (r.w * r.h > 4 ? 4 : r.lean ? 6 : 10); // 큰 잔해는 그림이 크므로 가짓수를 줄인다
 export const ruinKey = (r) => `r${r.type || 'z' + r.zone}-${r.w}${r.h}-${r.level}-${r.lean}${r.burnt}${r.hit || 0}-${r.seed % RUIN_COUNT(r)}`;
@@ -17,7 +17,7 @@ function heightOf(r) {
   if (r.lean || FLAT.has(r.type)) return 0;
   const def = BUILDINGS[r.type], n = r.w * r.h;
   if (!def) return ([0, 12, 27, 50][r.level] || 12) * (n > 1 ? 1.25 : 1);
-  return Math.min(88, 12 + 3 * Math.min(def.w, def.h) + ((def.art && def.art.h) || 20) * 0.42);
+  return Math.min(88, 12 + 3 * Math.min(def.w, def.h) + (((def.art && def.art.h) || 20) + (def.apt ? (def.art.hl || 0) * ((r.level || 1) - 1) : 0)) * 0.42);
 }
 const SHELL = 0, HALF = 1, FRAME = 2, HEAP = 3, BASE = 4;
 const PICK = { // [낮은 건물, 높은 건물] — 앞에서부터 돌아가며 쓰므로 씨앗이 다르면 이웃끼리 겹치지 않는다

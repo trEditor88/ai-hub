@@ -112,17 +112,18 @@ export class Traffic {
   // 다음 칸 고르기: 교통량이 많은 길로, 되도록 곧장. 막다른 길에서만 돌아 나온다. 맵 끝에 닿은 고속도로는 -1(맵 밖으로 나감)
   next(w, i, d) {
     const x = i % W, y = (i / W) | 0, stop = this.R.emergency.stop, hw = isHW(w.road[i]);
-    let sum = 0; const o = [];
+    let sum = 0, o = [], wrong = -1;
     for (let k = 0; k < 4; k++) {
       if (k === (d ^ 1)) continue;
       const [dx, dy] = DIRS[k]; if (!w.inb(x + dx, y + dy)) continue;
       const j = i + dx + dy * W;
       if (!w.road[j] || stop.has(j)) continue;
       let v = (Math.min(w.traffic[j], ROAD_TYPES[w.road[j]].cap * 1.5) + 4) * (k === d ? 1.7 : 1);
-      if (flow(w, j, k) < 0) v *= 0.004;                                                             // 넓은 길을 거꾸로 달리지 않는다
+      if (flow(w, j, k) < 0) { if (wrong < 0 || k === d) wrong = j; continue; }                       // 넓은 길을 거꾸로 달리지 않는다 (다른 길이 없을 때만)
       if (beside(w, i, j, k)) v *= flow(w, i, d) < 0 ? (right[d] === k ? 400 : 0.01) : k === d ? 1 : 0.03; // 옆 칸으로는 가로지를 때나, 잘못 들어섰을 때만
       o.push(j, v); sum += v;
     }
+    if (!o.length && wrong >= 0) return wrong;
     if (!o.length) { if (hw && (x === 0 || y === 0 || x === W - 1 || y === H - 1)) return -1; const [dx, dy] = DIRS[d ^ 1], b = i + dx + dy * W; return w.inb(x + dx, y + dy) && w.road[b] ? b : -1; }
     let r = Math.random() * sum;
     for (let n = 0; n < o.length; n += 2) if ((r -= o[n + 1]) <= 0) return o[n];
@@ -205,8 +206,10 @@ export class Traffic {
     // 앞차
     let gap = 9, beside = false;
     for (let n = this.head[c.i]; n >= 0; n = this.nx[n]) {
-      const o = L[n]; if (n === id || o.i !== c.i || o.in !== c.in) continue;
-      const d = (o.t - c.t) * c.len, room = o.L + c.L;
+      const o = L[n]; if (n === id) continue;
+      if (o.i !== c.i) { if (o.i === c.j && o.prev === c.i && o.in === c.out && Math.abs(o.ln - c.ln) < 0.1) gap = Math.min(gap, toEnd + o.t * o.len - o.L - c.L); continue; } // 이번 장면에서 막 다음 칸으로 넘어간 앞차
+      if (o.in !== c.in) continue;
+      const d = o.t * o.len - c.t * c.len, room = o.L + c.L; // 들어온 변에서 잰 거리 (도는 차와 곧장 가는 차는 길이가 다르다)
       if (Math.abs(o.ln - c.ln) < 0.1) { if (d > 0 || (d === 0 && n < id)) gap = Math.min(gap, d - room); }
       else if (Math.abs(d) < room + 0.1 && (o.ln - c.ln) * (ln - c.ln) > 0) beside = true;
     }

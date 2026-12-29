@@ -407,6 +407,7 @@ const app = {
     if (this.speed > 0 && $('start').classList.contains('hidden')) {
       this.acc += dt * 1000;
       const step = SPEEDS[this.speed];
+      g.world.siteOn = this.speed <= 3; // 빠른 배속에서는 공사 모습을 건너뛴다 (world.js startSite)
       // 낮은 배속은 프레임당 최대 3틱, 고배속(×50~×500)은 시간 예산(≈9ms) 안에서 최대한 따라잡는다
       const t0 = performance.now(), maxN = this.speed > 3 ? 400 : 3;
       let n = 0, capped = false;

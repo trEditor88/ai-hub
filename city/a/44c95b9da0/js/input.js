@@ -267,7 +267,8 @@ export class Input {
       const def = BUILDINGS[tool.b];
       const [x, y] = hv;
       const chk = w.checkBuild(tool.b, x, y);
-      r.preview = { build: { type: tool.b, x, y, ok: chk.ok } };
+      // 지었을 때 바라볼 길 쪽으로 미리 돌려 보여 준다
+      r.preview = { build: { type: tool.b, x, y, ok: chk.ok, face: this.app.game.faceOf({ type: tool.b, def, x, y, w: def.w, h: def.h, door: -1 }) } };
       this.tip(chk.ok ? `${def.name} · ${fmt(def.cost)} · 유지비 ${fmt(def.upkeep)}/월` : chk.msg, !chk.ok || def.cost > money);
     }
   }
@@ -352,7 +353,7 @@ export class Input {
       if (!chk.ok) { ui.toast(chk.msg, 'bad'); return; }
       const def = BUILDINGS[tool.b];
       if (def.cost > st.money) { ui.toast('💸 자금이 부족합니다', 'bad'); return; }
-      w.addBuilding(tool.b, x, y, def.apt ? { occ: 0.3 } : {}); // 아파트는 30% 입주로 시작해 차오른다
+      w.startSite(w.addBuilding(tool.b, x, y, def.apt ? { occ: 0.3 } : {})); // 아파트는 30% 입주로 시작해 차오른다
       st.money -= def.cost; changed = true;
       this.app.sfx('build');
     }

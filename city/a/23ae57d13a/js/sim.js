@@ -1,7 +1,7 @@
 // 도시 시뮬레이션: 네트워크, 유틸리티, 커버리지, 오염, 지가, 교통, 수요, 성장, 경제, 이벤트
 import { NAME } from './brand.js';
 import { W, H, TERRAIN, ROAD, ZONE_REACH, ROAD_TYPES, ZONE_STATS, BUILDINGS, MILESTONES, MILESTONES_V1, START_MONEY, CITY_PROBLEMS, isHW, TOLL, RAIL, APT } from './config.js';
-import { World, DIRS } from './world.js';
+import { World, DIRS, REBUILD } from './world.js';
 import { crisisFactor, crisisTick } from './disaster.js';
 import { MUTINY, startMutiny, startGrand, rollMutiny } from './mutiny.js';
 import { ensureNation, nationTick, nationStats } from './nation.js';
@@ -820,6 +820,7 @@ export class Game {
       const b = w.bld[i];
       if (!b) {
         if (!w.access[i] || w.terrain[i] === TERRAIN.WATER || dem[z] <= 0) continue;
+        if (w.ruinAt[i] && w.ruinAt[i].age < REBUILD) continue; // 잔해를 치우는 동안은 새로 들어서지 않는다
         if (Math.random() > (dem[z] / 100) * 0.55) continue;
         const src = w.accessSrc[i];
         if (src >= 0 && this.congestion(src) > 2.2) continue;
@@ -844,6 +845,7 @@ export class Game {
   updateBuildings() {
     const w = this.world, s = this.stats;
     let changed = false;
+    for (const r of w.ruins) r.age++;
     const put = [], lost = []; // 큰불에서는 알림을 건물마다 띄우지 않고 하루에 한 번으로 묶는다
     for (const b of [...w.buildings]) {
       b.age++;
@@ -858,7 +860,7 @@ export class Game {
           b.burning = 0; b.struck = 0; put.push(this.spot(b)); changed = true;
         } else if (b.burning > 9) {
           if (b.struck) w.clearZone(b);
-          w.removeBuilding(b); lost.push(this.spot(b)); changed = true;
+          w.wreck(b); lost.push(this.spot(b)); changed = true;
         }
         continue;
       }
@@ -873,7 +875,7 @@ export class Game {
       if (!isZoned(b)) continue;
       if (b.abandoned) {
         b.abDays++;
-        if (b.abDays > 45) { if (b.struck) w.clearZone(b); w.removeBuilding(b); changed = true; }
+        if (b.abDays > 45) { if (b.struck) { w.clearZone(b); w.wreck(b, false); } else w.removeBuilding(b); changed = true; }
         continue;
       }
       if (b.occ < 1) b.occ = Math.min(1, b.occ + 0.08);

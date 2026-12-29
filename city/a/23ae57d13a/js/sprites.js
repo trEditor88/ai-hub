@@ -7,6 +7,7 @@ import { material, glassPanes, treeUltra, ultraZone, ZONE_MAXH } from './sprites
 import { surf, pool, facility, extras, dress, domeCap, roofKit } from './sprites_facility.js';
 import { corpHeight } from './sprites_corp.js';
 import { CAP } from './cap3d.js';
+import { drawRuin, ruinKey, ruinHeight } from './sprites_ruin.js';
 
 let SCALE = 2;      // 스프라이트 해상도 배율
 let DETAIL = 1;     // 1=기본 2=음영·반사 3=질감·난간·창틀 4=층 띠·옥상 설비·창 색 변화
@@ -668,6 +669,9 @@ export function zoneSprite(zone, level, variant, abandoned) {
   });
   return abandoned ? greyed(key + 'ab', base) : base;
 }
+
+// 무너진 건물 (sprites_ruin.js)
+export function ruinSprite(r) { return make(ruinKey(r), r.w, r.h, ruinHeight(r), (g, P) => drawRuin(KIT, g, P, r)); }
 
 // 배치형 건물
 // 벽면 간판: y=고정 평면(왼쪽 면)에 x0~x1 범위로 붙인다. oval이면 삼성 로고처럼 타원형

@@ -3,6 +3,7 @@
 import { TYPES } from './mutiny.js';
 import { TW, TH, TERRAIN, W } from './config.js';
 import { drawPlaneHD, kit } from './movers_art.js';
+import { puffSprite } from './fx_art.js';
 
 const HW = TW / 2, HH = TH / 2, TAU = Math.PI * 2;
 const iso = (x, y, z = 0) => [(x - y) * HW, (x + y) * HH - z];
@@ -12,28 +13,18 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 // ───────── 스프라이트 ─────────
 let ART = null;
-function art() {
+export function art() {
   if (ART) return ART;
   const S = 128, make = (draw) => { const c = document.createElement('canvas'); c.width = c.height = S; draw(c.getContext('2d')); return c; };
-  // 작은 덩어리 수십 개를 뒤(아래)에서 앞(위)으로 겹쳐 뭉게뭉게한 결을 만든다. tone(높이 0~1, 난수) → [밝은 색, 어두운 색]
-  const puff = (tone, n = 46) => make((g) => {
-    const blobs = Array.from({ length: n }, () => { const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * 36; return [64 + Math.cos(a) * d, 64 + Math.sin(a) * d, rnd(11, 23)]; }).sort((a, b) => b[1] - a[1]);
-    for (const [x, y, r] of blobs) {
-      const [hi, lo] = tone(1 - (y - 24) / 80, Math.random()), q = g.createRadialGradient(x - r * 0.3, y - r * 0.4, r * 0.1, x, y, r);
-      q.addColorStop(0, `rgba(${hi},0.95)`); q.addColorStop(0.55, `rgba(${lo},0.75)`); q.addColorStop(1, `rgba(${lo},0)`);
-      g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
-    }
-  });
-  const mix = (a, b, t) => a.map((v, k) => Math.round(v + (b[k] - v) * clamp(t, 0, 1)));
-  const set = (tone) => [0, 1, 2].map(() => puff(tone));
+  // 뭉게구름의 결은 fx_art.js 가 만든다 (3D 와 같은 모양). 종류마다 세 장씩, 밤빛에 잠긴 판(dim)도 함께
+  const TONE = { smoke: [[104, 98, 94], [19, 17, 17]], ash: [[196, 188, 176], [92, 86, 80]], dust: [[226, 202, 164], [112, 88, 62]], mist: [[250, 254, 255], [150, 188, 210]], white: [[250, 250, 252], [148, 152, 164]] };
+  const dimmed = (c) => c.map((v, k) => v * [0.24, 0.29, 0.44][k]);
+  const set = ([hi, lo], j) => [0, 1, 2].map((k) => puffSprite(j * 3 + k, hi, lo));
+  const tones = {}, dim = {};
+  Object.keys(TONE).forEach((k, j) => { tones[k] = set(TONE[k], j % 2); dim[k] = set(TONE[k].map(dimmed), j % 2); });
   const radial = (stops) => make((g) => { const q = g.createRadialGradient(64, 64, 0, 64, 64, 64); for (const [t, c] of stops) q.addColorStop(t, c); g.fillStyle = q; g.fillRect(0, 0, S, S); });
   ART = {
-    fire: set((h, r) => { const c = r < 0.22 ? [255, 246, 190] : r < 0.5 ? [255, 202, 84] : r < 0.8 ? [255, 142, 34] : [226, 84, 18]; return [c, mix(c, [150, 34, 8], 0.62)]; }),
-    smoke: set((h, r) => { const v = 34 + h * 46 + r * 20; return [[v + 26, v + 22, v + 20], [v * 0.62, v * 0.58, v * 0.56]]; }),
-    ash: set((h, r) => { const v = 104 + h * 62 + r * 26; return [[v + 22, v + 18, v + 12], [v * 0.74, v * 0.7, v * 0.66]]; }),
-    dust: set((h, r) => { const c = mix([122, 98, 70], [214, 188, 148], h * 0.7 + r * 0.3); return [mix(c, [255, 240, 214], 0.25), mix(c, [84, 64, 44], 0.45)]; }),
-    mist: set((h, r) => { const c = mix([150, 190, 212], [244, 251, 255], h * 0.6 + r * 0.4); return [c, mix(c, [120, 170, 200], 0.4)]; }),
-    white: set((h, r) => { const v = 196 + h * 34 + r * 20; return [[v, v, v + 4], [v * 0.8, v * 0.81, v * 0.84]]; }),
+    ...tones, dim, fire: [0, 1, 2].map((k) => puffSprite(6 + k, null, null, true)),
     glow: radial([[0, 'rgba(255,250,224,1)'], [0.18, 'rgba(255,214,128,0.8)'], [0.45, 'rgba(255,138,42,0.32)'], [1, 'rgba(255,90,20,0)']]),
     flash: radial([[0, 'rgba(255,255,255,1)'], [0.35, 'rgba(255,248,226,0.75)'], [1, 'rgba(255,226,170,0)']]),
     scorch: make((g) => {
@@ -66,6 +57,7 @@ export class Strikes {
   launch(base, tx, ty, type, onHit) {
     const x0 = base.x + base.w * 0.473, y0 = base.y + base.h * 0.173, x1 = tx + 0.5, y1 = ty + 0.5, d = Math.hypot(x1 - x0, y1 - y0);
     this.missiles.push({ x0, y0, x1, y1, t: -0.5, T: Math.min(6.5, 2.6 + d * 0.05) * (type.boom === 1.5 ? 0.6 : type.nuke ? 1.15 : 1), top: clamp(d * 13, 190, 620), nuke: type.nuke, k: type.nuke ? 1.6 : 0.75 + type.boom * 0.25, area: type, base: base.id, onHit, sx: null });
+    if (this.fx3) { this.fx3.launch(x0, y0); return; }
     const [x, y] = iso(x0, y0, 4);
     for (let k = 0; k < this.count(26); k++) { const a = Math.random() * TAU, v = rnd(20, 80); this.puff('white', x, y, Math.cos(a) * v, Math.sin(a) * v * 0.45 - rnd(0, 12), { r: rnd(5, 10), gr: rnd(9, 17), max: rnd(1.6, 3.4), drag: 2, delay: rnd(0, 0.9), a: 0.8 }); }
     this.lights.push({ x, y, r: 90, t: 0, max: 1.5 });
@@ -87,6 +79,7 @@ export class Strikes {
 
   // ───────── 입자 ─────────
   puff(kind, x, y, vx, vy, o) {
+    if (this.fx3) return; // 3D 를 보는 동안에는 v3d_fx.js 가 대신 그린다
     if (this.parts.length > 1300) this.parts.shift();
     this.parts.push({ kind, x, y, vx, vy, t: -(o.delay || 0), max: o.max, r: o.r, gr: o.gr || 0, drag: o.drag || 0, g: o.g || 0, a: o.a ?? 1, rot: Math.random() * TAU, vr: rnd(-0.5, 0.5), v: (Math.random() * 3) | 0, fire: !!o.fire, floor: o.floor });
   }
@@ -94,6 +87,12 @@ export class Strikes {
   // 폭발. size 1 = 미사일, 0.2~0.5 = 포탄·폭탄. water: 물기둥
   boom(tx, ty, size = 1, water = false, land = true) {
     const S = size, [x, y] = iso(tx, ty), n = (k) => this.count(k * Math.sqrt(S)), big = S > 0.8;
+    if (this.fx3) {
+      this.fx3.boom(tx, ty, S, water, land);
+      if (big) { this.shake = 1; this.flash = water ? 0.5 : 0.8; } else if (S > 0.4) this.shake = Math.max(this.shake, 0.3);
+      if (land) this.marks.push({ x, y, r: (water ? 0 : 104) * S, rot: Math.random() * TAU, t: 0, max: big ? 60 : 25 }); if (this.marks.length > 24) this.marks.shift();
+      return;
+    }
     this.lights.push({ x, y, r: 330 * S, t: 0, max: 1.9 * Math.sqrt(S) });
     this.lights.push({ x, y: y - 26 * S, r: 200 * S, t: 0, max: 0.32, hot: true });
     this.rings.push({ x, y, r: 185 * S, t: 0, max: 0.75, w: 13 * S, c: water ? '226,244,255' : '255,238,206' });
@@ -134,6 +133,7 @@ export class Strikes {
   nuke(tx, ty, water = false) {
     const [x, y] = iso(tx, ty), n = (k) => this.count(k), sm = water ? 'ash' : 'smoke', dust = water ? 'mist' : 'dust';
     this.flash = 2.8; this.shake = 1.25; this.long = true;
+    if (this.fx3) { this.fx3.nuke(tx, ty, water); this.marks.push({ x, y, r: water ? 0 : 520, rot: Math.random() * TAU, t: 0, max: 120 }); return; }
     this.lights.push({ x, y, r: 1500, t: 0, max: 5.5 }, { x, y: y - 60, r: 820, t: 0, max: 0.9, hot: true });
     this.rings.push({ x, y, r: 1120, t: 0, max: 2.6, w: 34, c: water ? '226,244,255' : '255,236,204' }, { x, y, r: 1300, t: -0.35, max: 3.4, w: 12, c: '255,255,255' }, { x, y: y - 20, r: 560, t: 0, max: 0.9, dome: true });
     this.marks.push({ x, y, r: water ? 0 : 520, rot: Math.random() * TAU, t: 0, max: 120 });
@@ -152,6 +152,7 @@ export class Strikes {
 
   // 부대 사격: 짧은 예광탄
   tracer(a, b, heavy, rebel) {
+    if (this.fx3) { this.fx3.tracer([a.x + a.ax * 0.24, 0.14, a.y + a.ay * 0.24], [b.x + rnd(-0.12, 0.12), 0.1, b.y + rnd(-0.12, 0.12)], heavy, rebel); if (heavy) this.boom(b.x + rnd(-0.2, 0.2), b.y + rnd(-0.2, 0.2), 0.12, false, false); return; }
     const [x0, y0] = iso(a.x + a.ax * 0.24, a.y + a.ay * 0.24, heavy ? 6 : 5), [x1, y1] = iso(b.x + rnd(-0.12, 0.12), b.y + rnd(-0.12, 0.12), 4);
     if (this.tracers.length < 60) this.tracers.push({ x0, y0, x1, y1, t: 0, max: heavy ? 0.16 : 0.12, heavy, rebel });
     if (heavy) { this.boom(b.x + rnd(-0.2, 0.2), b.y + rnd(-0.2, 0.2), 0.12, false, false); this.puff('white', x0, y0, rnd(-6, 6), -8, { r: 2.4, gr: 7, max: 0.8, a: 0.6 }); }
@@ -160,7 +161,7 @@ export class Strikes {
   // ───────── 갱신 ─────────
   update(dt) {
     this.t += dt;
-    if (!this.busy && !this.marks.length && !this.vents.length) { this.shake = this.flash = 0; return; }
+    if (!this.fx3 && !this.busy && !this.marks.length && !this.vents.length) { this.shake = this.flash = 0; return; }
     this.shake = Math.max(0, this.shake - dt * (this.long ? 0.42 : 1.5)); this.flash = Math.max(0, this.flash - dt * (this.flash > 1 ? 3.4 : this.long ? 1 : 3.4)); if (!this.shake) this.long = false;
     for (const m of this.missiles.slice()) {
       const was = m.t; m.t += dt;
@@ -235,7 +236,7 @@ export class Strikes {
     const base = g.getTransform(), stamp = (img, x, y, r, rot) => { // 회전 스프라이트: save/restore 없이 변환만 바꾼다
       const c = Math.cos(rot) * r / 64, s = Math.sin(rot) * r / 64;
       g.setTransform(base.a * c, base.d * s, -base.a * s, base.d * c, base.a * x + base.e, base.d * y + base.f);
-      g.drawImage(img, -64, -64);
+      g.drawImage(img, -64, -64, 128, 128);
     };
     g.save();
     // 땅과 주변을 비추는 빛

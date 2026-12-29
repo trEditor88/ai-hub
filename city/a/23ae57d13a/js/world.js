@@ -48,6 +48,22 @@ export function shapeBuilding(b) {
   for (const k in b) if (!(k in o) && k !== '_seen') o[k] = b[k];
   return o;
 }
+// ───────── 잔해 ─────────
+// 미사일에 맞거나 불타 무너진 건물은 그 자리에 잔해로 남는다. 짓는 데 걸림돌은 되지 않는다:
+//  · 도로·선로·시설·구역 건물을 그 위에 지으면 그 칸의 잔해가 치워진다 · 철거 도구로도 치운다
+//  · 구역이 남아 있는 자리는 REBUILD 일이 지나면 새 건물이 들어선다 (sim.js growth)
+// 렌더러가 건물과 똑같이 다룰 수 있게 같은 필드 이름을 쓴다. lean: 큰 건물의 일부만 치우고 남은 낮은 돌무더기
+export const REBUILD = 14, RUIN_COST = 3;
+export function shapeRuin(r) {
+  return {
+    ruin: true, id: 0, type: r.type || '', x: r.x, y: r.y, w: r.w, h: r.h, level: r.level || 1, zone: r.zone || 0, seed: r.seed || 0,
+    age: r.age || 0, burnt: r.burnt ? 1 : 0, lean: r.lean ? 1 : 0, powered: false, watered: false, abandoned: false, burning: 0, door: 0, def: null, _sp: null, _spk: -1,
+  };
+}
+const packRuins = (list) => list.map((r) => [r.x, r.y, r.w, r.h, r.type, r.level, r.zone, r.seed % 1000, Math.min(r.age, 9999), r.burnt + r.lean * 2]);
+const unpackRuins = (list) => (Array.isArray(list) ? list : []).filter((a) => Array.isArray(a) && [0, 1, 2, 3].every((k) => Number.isInteger(a[k])) && a[2] > 0 && a[3] > 0)
+  .map(([x, y, w, h, type, level, zone, seed, age, f]) => shapeRuin({ x, y, w, h, type, level, zone, seed, age, burnt: f & 1, lean: f & 2 }));
+
 export function packBuildings(list) {
   const bk = [], at = new Map();
   for (const b of list) for (const k in b) if (!SKIP_KEYS.has(k) && !at.has(k)) { at.set(k, bk.length); bk.push(k); }
@@ -108,6 +124,7 @@ export function expandWorldData(d, nW, nH = nW) {
   const out = f.serialize();
   const list = (d.bk ? unpackBuildings(d) : d.buildings).map((b) => ({ ...b, y: b.y + dy }));
   Object.assign(out, packBuildings(list), { highwayY: d.highwayY + dy, nextId: d.nextId });
+  if (d.ruins) out.ruins = d.ruins.map((r) => [r[0], r[1] + dy, ...r.slice(2)]);
   return { data: out, dx: 0, dy };
 }
 
@@ -125,6 +142,9 @@ export class World {
     this.zone = new Uint8Array(N);
     this.bld = new Array(N).fill(null);
     this.buildings = [];
+    this.ruins = [];                       // 무너진 건물 (shapeRuin)
+    this.ruinAt = new Array(N).fill(null);
+    this.fell = [];                        // 방금 무너지거나 철거된 자리 [x, y, w, h, 종류]: 화면이 먼지를 일으키고 비운다 (저장하지 않음)
     this.nextId = 1;
     // 계산 값
     this.waterProx = new Float32Array(N);
@@ -270,7 +290,7 @@ export class World {
       if (!this.inb(x, y)) continue;
       const i = this.idx(x, y);
       if (!this.canRoad(i, type)) continue;
-      this.road[i] = type; this.tree[i] = 0; this.zone[i] = 0; n++;
+      this.road[i] = type; this.tree[i] = 0; this.zone[i] = 0; this.takeRuin(i); n++;
     }
     if (n) { this.version++; this.structVersion++; }
     return n;
@@ -400,7 +420,7 @@ export class World {
       if (!this.inb(x, y)) continue;
       const i = this.idx(x, y);
       if (!this.canRail(i)) continue;
-      this.rail[i] = 1; this.tree[i] = 0; this.zone[i] = 0; n++;
+      this.rail[i] = 1; this.tree[i] = 0; this.zone[i] = 0; this.takeRuin(i); n++;
     }
     if (n) { this.version++; this.structVersion++; }
     return n;
@@ -458,6 +478,7 @@ export class World {
     });
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
       const i = this.idx(x + dx, y + dy);
+      this.takeRuin(i);
       this.bld[i] = b; this.tree[i] = 0;
       if (def) this.zone[i] = 0;
     }
@@ -480,6 +501,37 @@ export class World {
     if (BUILDINGS[b.type]) this.structVersion++;
   }
 
+  dust(x, y, w, h, kind) { if (this.fell.length < 40) this.fell.push([x, y, w, h, kind]); }
+
+  // 건물이 파괴됐다: 없애고 잔해를 남긴다
+  wreck(b, burnt = true) {
+    this.removeBuilding(b);
+    const r = shapeRuin({ type: b.def ? b.type : '', x: b.x, y: b.y, w: b.w, h: b.h, level: b.level, zone: b.zone, seed: b.seed % 1000, burnt });
+    this.addRuin(r);
+    this.dust(b.x, b.y, b.w, b.h, 'fall');
+    return r;
+  }
+  addRuin(r) {
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) { const i = this.idx(x, y); this.takeRuin(i); this.ruinAt[i] = r; this.tree[i] = 0; }
+    this.ruins.push(r); this.touch(r); this.version++;
+  }
+  // 칸 하나의 잔해를 치운다. 큰 건물의 잔해였다면 나머지 칸은 낮은 돌무더기로 남는다
+  takeRuin(i) {
+    const r = this.ruinAt[i];
+    if (!r) return false;
+    const k = this.ruins.indexOf(r);
+    if (k >= 0) this.ruins.splice(k, 1);
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+      const j = this.idx(x, y);
+      if (this.ruinAt[j] !== r) continue;
+      if (j === i) { this.ruinAt[j] = null; continue; }
+      const q = this.ruinAt[j] = shapeRuin({ ...r, x, y, w: 1, h: 1, seed: (r.seed + x * 7 + y * 13) % 1000, lean: 1 });
+      this.ruins.push(q); this.touch(q);
+    }
+    this.touch(r); this.version++;
+    return true;
+  }
+
   clearZone(b) {
     for (let dy = 0; dy < b.h; dy++) for (let dx = 0; dx < b.w; dx++) this.zone[this.idx(b.x + dx, b.y + dy)] = 0;
   }
@@ -493,6 +545,7 @@ export class World {
       if (b) { if (!seen.has(b)) { seen.add(b); n++; cost += BUILDINGS[b.type] ? 20 : 5; } }
       else if (this.road[i] && !this.isFixed(i)) { n++; cost += isHW(this.road[i]) ? 10 : 2; }
       else if (this.rail[i]) { n++; cost += 4; }
+      else if (this.ruinAt[i]) { n++; cost += RUIN_COST; } // 잔해 치우기
       else if (this.tree[i]) { n++; cost += 2; }
       else if (this.zone[i]) n++; // 빈 구역 해제는 무료
     }
@@ -507,9 +560,10 @@ export class World {
       const b = this.bld[i];
       const zoned = this.zone[i];
       // 철거한 자리는 구역도 해제해 곧바로 다시 지어지지 않게 한다
-      if (b) { if (!seen.has(b)) { seen.add(b); this.clearZone(b); this.removeBuilding(b); n++; } }
+      if (b) { if (!seen.has(b)) { seen.add(b); this.clearZone(b); this.removeBuilding(b); this.dust(b.x, b.y, b.w, b.h, 'doze'); n++; } }
       else if (this.road[i] && !this.isFixed(i)) { this.road[i] = 0; n++; }
       else if (this.rail[i]) { this.rail[i] = 0; n++; }
+      else if (this.takeRuin(i)) { this.dust(x, y, 1, 1, 'doze'); n++; }
       else if (this.tree[i]) { this.tree[i] = 0; n++; }
       else if (zoned) n++;
       this.zone[i] = 0;
@@ -526,6 +580,7 @@ export class World {
       terrain: enc(this.terrain), tree: enc(this.tree), road: enc(this.road), zone: enc(this.zone), rail: enc(this.rail),
       shade: Array.from(this.shade, (v) => Math.round(v * 99)),
       ...packBuildings(this.buildings), nextId: this.nextId,
+      ...(this.ruins.length ? { ruins: packRuins(this.ruins) } : {}), // 잔해가 없으면 예전과 똑같은 저장본
     };
   }
 
@@ -544,6 +599,12 @@ export class World {
       w.buildings.push(b);
       for (let dy = 0; dy < b.h; dy++) for (let dx = 0; dx < b.w; dx++) w.bld[w.idx(b.x + dx, b.y + dy)] = b;
     }
+    for (const r of unpackRuins(d.ruins)) { // 맵 밖이거나 다른 것과 겹치는 잔해는 버린다
+      let ok = r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H;
+      for (let y = r.y; ok && y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) { const i = w.idx(x, y); if (w.bld[i] || w.road[i] || w.rail[i] || w.ruinAt[i] || w.terrain[i] === TERRAIN.WATER) { ok = false; break; } }
+      if (ok) w.addRuin(r);
+    }
+    w.touched.length = 0;
     w.nextId = d.nextId;
     w.version++; w.structVersion++;
     return w;

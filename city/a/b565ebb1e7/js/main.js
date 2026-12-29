@@ -9,6 +9,7 @@ import { UI } from './ui.js';
 import { Auth } from './auth.js';
 import { NAME, TAGLINE } from './brand.js';
 import { installCheats } from './cheats.js';
+import { Ambience } from './ambience.js';
 import { loadGfx, saveGfx, QUALITY, QUALITY_ORDER, ULTRA_DEFAULT } from './gfx.js';
 import { loadDevice, saveDevice, applyDevice, vibrate } from './device.js';
 import { MISSILES, missileImpact } from './disaster.js';
@@ -431,6 +432,7 @@ const app = {
     else { this.input.update(dt); this.renderer.render(dt, this.speed); }
     this.mmT = (this.mmT || 0) + dt;
     if (this.mmT > 0.25) { this.mmT = 0; if (!in3d) this.renderer.drawMinimap($('minimap')); this.ui.update(); }
+    this.amb.update(dt);
     this.fps = this.fps ? this.fps * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05 : 60;
     if (!in3d && $('start').classList.contains('hidden')) this.adaptQuality(dt);
     requestAnimationFrame((tt) => this.frame(tt));
@@ -475,6 +477,8 @@ const app = {
     } catch { /* 오디오 미지원 */ }
   },
 };
+app.amb = new Ambience(app); app.thunder = () => app.amb.thunder();
+for (const k of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(k, () => { app.unlocked = true; }, { capture: true, passive: true }); // 소리는 한 번 누른 뒤에만 낼 수 있다
 window.gridopolis = app;
 // 빌드를 거치지 않은 index.html(개발 서버)이면 이름 자리를 여기서 채운다
 if (document.title.includes('%')) {

@@ -8,6 +8,7 @@ import { W, H, isHW, TERRAIN } from './config.js';
 import { TYPES as CAR } from './vehicles.js';
 import { Cars3D } from './v3d_cars.js';
 import { Movers3D } from './v3d_movers.js';
+import { Street3D } from './v3d_street.js';
 import { Rain3D } from './v3d_rain.js';
 import { ZS } from './cap3d.js';
 import { VB, CHUNK, chunkSigs, buildChunk, buildingProto } from './v3d_mesh.js';
@@ -111,7 +112,7 @@ void main(){
   else if (vMat == 6.) alb = mix(vec3(.02, .03, .04), uSkyRef, .15 + .6 * pow(1. - max(dot(n, V), 0.), 3.)); // 차창
   else if (vMat == 7.) { // 등: 켜지는 방식은 v3d_inst.js BULB
     float m = floor(vUV.y * 256. + .5), on = m == 0. ? uNight : m == 1. ? vSeed : m == 2. ? 1. : abs(vSeed - (m - 2.)) < .5 ? 1. : 0.;
-    em = alb * vUV.x * on; alb = m == 0. ? mix(vec3(.02), uSkyRef, .28) : alb * .3;
+    em = alb * vUV.x * on; alb = m == 0. ? mix(vec3(.02), uSkyRef, .28) : alb * (m > 2.5 ? .09 : .3);
   }
   if (vMat == 8.) { // 맵 밖 산: 숲과 바위
     float hgt = vC.a * 60., k = fbm(vW.xz * .16), d = vnoise(vW.xz * 1.1 + vW.y); ao = 1.;
@@ -402,6 +403,7 @@ export class View3D {
   }
   exit() {
     if (!this.on) return;
+    this.app.renderer.traffic.walk = null;
     this.on = false;
     this.canvas.classList.add('hidden');
     document.body.classList.remove('v3d');
@@ -422,7 +424,7 @@ export class View3D {
       this.pBeam = program(gl, BEAM_VS, BEAM_FS);
       this.lite = ['low', 'lowest'].includes(this.app.gfx.q) || this.app.device.profile === 'mobile';
       this.fx = new FX3D(this, gl, program, COMMON);
-      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl); this.mov = new Movers3D(gl); this.rain = new Rain3D(gl, program, this.lite);
+      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl); this.mov = new Movers3D(gl); this.street = new Street3D(gl, this.lite); this.rain = new Rain3D(gl, program, this.lite);
     } catch (e) { console.error(e); this.gl = null; return false; }
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     // 하늘(화면 전체 삼각형)·땅(넓은 사각형)·빛/연기용 사각형
@@ -718,7 +720,8 @@ export class View3D {
     this.syncT += dt;
     if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); }
     this.buildQueued(this.queue.length > 40 ? 14 : 5);
-    const L = this.L, nBeam = this.fillCars();
+    const L = this.L; this.street.update(R, this.cam, this.fwd, dt, speed, L.night, () => 0);
+    const nBeam = this.fillCars();
     R.trains.update(R.game, dt, speed, this.lite ? 4 : 10); R.movers.detail = R.q.detail; R.movers.update(R.game, dt, speed); this.mov.fill(R, L.night, () => 0);
     this.fx.step(dt, speed); this.fx.collect();
 
@@ -739,7 +742,7 @@ export class View3D {
       }
       gl.useProgram(this.pInstD.p); gl.uniformMatrix4fv(this.pInstD.u('uVP'), false, this.svp); gl.uniform1f(this.pInstD.u('uTime'), this.time); gl.uniform1f(this.pInstD.u('uDepth'), 1);
       this.land.draw((q) => q.x1 > tx - rad - 2 && q.x0 < tx + rad + 2 && q.y1 > tz - rad - 2 && q.y0 < tz + rad + 2);
-      this.cars.draw(); this.mov.draw();
+      this.cars.draw(); this.mov.draw(); this.street.draw();
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
@@ -783,7 +786,7 @@ export class View3D {
     this.drawn = drawn;
     common(this.pInst); gl.uniform1f(this.pInst.u('uDepth'), 0);
     this.land.draw((q) => this.visible(q));
-    this.cars.draw(); this.mov.draw();
+    this.cars.draw(); this.mov.draw(); this.street.draw();
     if (nBeam) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
       gl.useProgram(this.pBeam.p); gl.uniformMatrix4fv(this.pBeam.u('uVP'), false, this.vp); gl.uniform1f(this.pBeam.u('uNight'), L.night);
@@ -818,6 +821,7 @@ export class View3D {
       this.cars.put(c, p.x, y, p.y, hx, hz, c.path ? 1 : clamp(c.a, 0.01, 1), Math.max(night * 0.55, c.brake || c.phase === 'work' ? 1.5 : 0));
       if (night > 0.05) { const o = n++ * 8; d[o] = p.x; d[o + 1] = p.y; d[o + 2] = hx; d[o + 3] = hz; d[o + 4] = T.L; d[o + 5] = T.W; d[o + 6] = y; d[o + 7] = 0; }
     }
+    if (this.street.show) for (const q of this.street.parked) this.cars.put(q.c, q.x, 0, q.z, q.hx, q.hz, 1, 0);
     this.cars.end();
     if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, this.beamBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 8); }
     return n;

@@ -502,6 +502,7 @@ export class UI {
     document.querySelectorAll('#ultraOpts [data-opt]').forEach((el) => (el.onchange = () =>
       A.setGfxOpt(el.dataset.opt, el.type === 'checkbox' ? el.checked : el.dataset.num !== undefined ? +el.value : el.value)));
     $('ultraReset').onclick = () => A.setGfxOpt(null);
+    $('ambVol').oninput = (e) => { A.amb.setVolume(+e.target.value); $('ambVal').textContent = e.target.value; };
     $('gfxAuto').onchange = (e) => A.setAutoQuality(e.target.checked);
     document.querySelectorAll('#wheelSeg [data-wheel]').forEach((b) => (b.onclick = () => A.setDevice({ wheel: b.dataset.wheel })));
     $('optConfirm').onchange = (e) => A.setDevice({ confirm: e.target.checked });
@@ -529,6 +530,7 @@ export class UI {
     dn.disabled = !QUALITY[g.q].dayNight;
     dn.parentElement.classList.toggle('off', dn.disabled);
     $('gfxAuto').checked = !!g.auto;
+    $('ambVol').value = $('ambVal').textContent = this.app.amb.vol;
     const ul = !!QUALITY[g.q].fx;
     $('ultraOpts').classList.toggle('hidden', !ul);
     if (ul) document.querySelectorAll('#ultraOpts [data-opt]').forEach((el) => { const v = g.opt[el.dataset.opt]; if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v); });

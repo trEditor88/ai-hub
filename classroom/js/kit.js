@@ -1,5 +1,6 @@
 // 상자·원기둥 같은 조각을 모아 덩어리 몇 개로 합쳐 주는 도구. 게임과 상관없이 쓸 수 있다.
 import * as T from 'three';
+import { KIND, enhance } from './look.js';
 
 // 모서리를 깎은 상자: 꼭짓점 24개. 면마다 법선이 달라 깎인 데가 둥글게 보인다.
 const BOX = (() => {
@@ -30,13 +31,13 @@ export function picture(key, w, h, draw, o = {}) {
   if (!mats.has(key)) {
     const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
     const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
-    mats.set(key, o.basic ? new T.MeshBasicMaterial({ map: t, toneMapped: false }) : new T.MeshStandardMaterial({ map: t, roughness: .85, transparent: !!o.clear, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    mats.set(key, o.basic ? new T.MeshBasicMaterial({ map: t, toneMapped: false }) : enhance(new T.MeshStandardMaterial({ map: t, roughness: .85, transparent: !!o.clear, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { floor: o.floor }));
   }
   return mats.get(key);
 }
-const solid = new T.MeshStandardMaterial({ vertexColors: true, roughness: .72 });
+const solid = enhance(new T.MeshStandardMaterial({ vertexColors: true, roughness: .72 }), { attr: true });
 const glass = new T.MeshStandardMaterial({ color: '#cfeaf5', transparent: true, opacity: .28, roughness: .1, depthWrite: false });
-const blobMat = () => geo('blob', () => {
+export const blobMat = () => geo('blob', () => {
   const s = 64, d = new Uint8Array(s * s * 4), f = t => { const a = Math.min(1, (1 - Math.abs(t * 2 - 1)) / .55); return a * a * (3 - 2 * a); };
   for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) d[(y * s + x) * 4 + 3] = 255 * f((x + .5) / s) * f((y + .5) / s);
   const t = new T.DataTexture(d, s, s); t.magFilter = t.minFilter = T.LinearFilter; t.needsUpdate = true;
@@ -53,14 +54,16 @@ export class Kit {
   }
   bucket() {
     const k = this.hot.has(this.key) ? this.key : '', id = this.zoneName + '|' + k;
-    if (!this.out.has(id)) this.out.set(id, { zone: this.zoneName, key: k, pos: [], nor: [], col: [], idx: [], bp: [], bu: [], bi: [], flat: [] });
+    if (!this.out.has(id)) this.out.set(id, { zone: this.zoneName, key: k, pos: [], nor: [], col: [], uv: [], kind: [], idx: [], bp: [], bu: [], bi: [], flat: [] });
     return this.out.get(id);
   }
   seen(p) { if (this.key) (this.boxes[this.key] ??= { zone: this.zoneName, box: new T.Box3() }).box.expandByPoint(p); }
-  add(pos, nor, idx, color, m) {
-    const b = this.bucket(), c = lin(color), base = b.pos.length / 3; n3.getNormalMatrix(m);
+  // ax = 결이 흐르는 축(0 x, 1 y, 2 z). 결 자리는 조각이 놓인 자리로 정한다. 만든 순서로 정하면 물건 하나가 늘 때 다른 물건 결까지 달라진다.
+  add(pos, nor, idx, color, m, ax = 1, px = 0, py = 0, pz = 0) {
+    const b = this.bucket(), c = lin(color), base = b.pos.length / 3, kd = KIND.get(color) || 0; n3.getNormalMatrix(m); const n0 = v.setFromMatrixColumn(m, ax).length();
+    v.set(px, py, pz).applyMatrix4(m); const h = Math.round(v.x * 50) * 12.9898 + Math.round(v.y * 50) * 78.233 + Math.round(v.z * 50) * 37.719, o1 = kd === 2 || kd === 3 ? 0 : Math.abs(Math.sin(h) * 437.58) % 1 * 5, o2 = kd === 2 || kd === 3 ? 0 : Math.abs(Math.cos(h) * 291.37) % 1 * 5, a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
     for (let i = 0; i < pos.length; i += 3) {
-      v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(m); b.pos.push(v.x, v.y, v.z); this.seen(v);
+      v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(m); b.pos.push(v.x, v.y, v.z); this.seen(v); b.uv.push(pos[i + ax] * n0 + o1, (pos[i + a1] + pos[i + a2]) * n0 + o2); b.kind.push(kd);
       const k = this.zoneName === 'floor' ? .7 + .3 * Math.min(1, Math.max(0, v.y) / .6) : .86 + .14 * Math.min(1, Math.max(0, v.y) / .8); // 바닥 가까이는 조금 어둡게
       b.col.push(c.r * k, c.g * k, c.b * k); v.set(nor[i], nor[i + 1], nor[i + 2]).applyMatrix3(n3).normalize(); b.nor.push(v.x, v.y, v.z);
     }
@@ -70,7 +73,7 @@ export class Kit {
   box(w, h, d, color, x = 0, y = 0, z = 0, r = .014) {
     r = Math.min(r, w * .3, h * .3, d * .3); const H = [w / 2, h / 2, d / 2], O = [x, y, z], pos = [], nor = [];
     for (let a = 0; a < 3; a++) for (let c = 0; c < 8; c++) for (let k = 0; k < 3; k++) { const s = c & (1 << k) ? 1 : -1; pos.push(O[k] + s * (k === a ? H[k] : H[k] - r)); nor.push(k === a ? s : 0); }
-    this.add(pos, nor, BOX, color, this.m);
+    this.add(pos, nor, BOX, color, this.m, w >= h && w >= d ? 0 : h >= d ? 1 : 2, x, y, z);
   }
   mesh(g, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) {
     const m = this.m.clone().multiply(new T.Matrix4().compose(new T.Vector3(x, y, z), new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz)), new T.Vector3(sx, sy, sz)));
@@ -98,7 +101,7 @@ export class Kit {
     for (const b of this.out.values()) {
       const g = new T.Group(); byZone[b.zone].add(g); if (b.key) (movers[b.key] ??= []).push(g);
       const put = (ge, mat, cast) => { const o = new T.Mesh(ge, mat); o.castShadow = cast; o.receiveShadow = true; g.add(o); return o; };
-      if (b.idx.length) { const ge = new T.BufferGeometry(); for (const [k, a] of [['position', b.pos], ['normal', b.nor], ['color', b.col]]) ge.setAttribute(k, new T.Float32BufferAttribute(a, 3)); ge.setIndex(b.idx); put(ge, solid, true); }
+      if (b.idx.length) { const ge = new T.BufferGeometry(); for (const [k, a] of [['position', b.pos], ['normal', b.nor], ['color', b.col]]) ge.setAttribute(k, new T.Float32BufferAttribute(a, 3)); ge.setAttribute('aU', new T.Float32BufferAttribute(b.uv, 2)); ge.setAttribute('aK', new T.Float32BufferAttribute(b.kind, 1)); ge.setIndex(b.idx); put(ge, solid, true).userData.solid = true; }
       if (b.bi.length) { const ge = new T.BufferGeometry(); ge.setAttribute('position', new T.Float32BufferAttribute(b.bp, 3)); ge.setAttribute('uv', new T.Float32BufferAttribute(b.bu, 2)); ge.setIndex(b.bi); put(ge, blobMat(), false).renderOrder = 1; }
       for (const f of b.flat) { const o = put(geo(`p${f.w},${f.h}`, () => new T.PlaneGeometry(f.w, f.h)), f.mat, false); o.applyMatrix4(f.m); if (f.order) o.renderOrder = f.order; }
     }

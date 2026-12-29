@@ -6,6 +6,7 @@
 // 단위는 대충 미터. 칠판이 -z, 창문이 -x, 사물함이 +z, 복도가 +x.
 import * as T from 'three';
 import { Kit, picture } from './kit.js';
+import { kinds } from './look.js';
 
 export const ROOM = { w: 6.8, d: 6.2, h: 2.7 }, ZONES = ['floor', 'front', 'back', 'window', 'hall'];
 const X = ROOM.w / 2, Z = ROOM.d / 2, H = ROOM.h, th = .14;
@@ -16,6 +17,8 @@ export const START = {
   door: 'shut', globe: 'ok', fish: 1, newdesk: 'none', milk: 1, calendar: '3월'
 };
 const C = { cream: '#f3e7cc', mint: '#8dbfae', trim: '#7a5236', cut: '#fffaf0', wood: '#dba662', wood2: '#c98d4e', leg: '#6f8088', board: '#2d5a4a', frame: '#c08a4c', white: '#f7f4ec', steel: '#b8c0c4', dark: '#33373d', red: '#d8432f', blue: '#2d6fc4', yellow: '#f0bb3c', green: '#4f9a4a', pot: '#c8663d' };
+kinds(1, C.wood, C.wood2, C.frame, C.trim, '#b97e42', '#8a5a34', '#e9b45f'); kinds(2, C.cream, C.cut); kinds(3, C.mint);
+kinds(4, C.leg, C.steel, '#7fb3d5', '#f2d28b', '#eaa48f', '#e9e2d2', '#b9c4c6', '#5c6a73', '#4a86b8'); kinds(5, '#f2c25b', '#3f5f9e', '#4a4f5a', '#e8894a', '#5f93b8');
 const pen = '"Nanum Pen Script",cursive', bold = '"Gothic A1",sans-serif';
 const rnd = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
 
@@ -27,7 +30,7 @@ const floorPic = () => picture('floor', 1024, 1024, (g, w, h) => {
     g.fillStyle = '#6b411c66'; g.fillRect(x, y, 2, h / l); g.fillRect(x, y, w / n, 2);
   }
   for (const [a, b, c, d] of [[0, 0, 1, 0], [w, 0, -1, 0], [0, 0, 0, 1], [0, h, 0, -1]]) { const s = g.createLinearGradient(a, b, a + c * 90, b + d * 90); s.addColorStop(0, '#3a1e0a3c'); s.addColorStop(1, '#3a1e0a00'); g.fillStyle = s; g.fillRect(0, 0, w, h); }
-});
+}, { floor: true });
 const text = (g, s, x, y, size, color, font = pen, align = 'center', rot = 0) => { g.save(); g.translate(x, y); g.rotate(rot); g.font = `${font === bold ? '800 ' : ''}${size}px ${font}`; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(s, 0, 0); if (font === pen) { g.strokeStyle = color; g.lineWidth = size * .035; g.lineJoin = 'round'; g.strokeText(s, 0, 0); } g.restore(); };
 const chalk = '#f4f1e4';
 const boardPic = () => picture('board', 1024, 340, (g, w, h) => {

@@ -2,6 +2,8 @@ import * as T from 'three';
 import { classroom, START, ROOM } from './classroom.js';
 import { EVENTS, dateText, SKIES, pick, monday, NAMES_KO, DATE_LINE } from './events.js';
 import * as snd from './sound.js';
+import { look, use, setTier, volume, fog, SUN } from './look.js';
+import { blobMat } from './kit.js';
 const $ = i => document.getElementById(i), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ease = t => t * t * (3 - 2 * t);
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const LIMIT = 100, MISS = 5, HINT = 10, PEEK = 8, PEEK_LEN = 3; // 초
@@ -12,24 +14,34 @@ const store = { get() { try { return JSON.parse(localStorage.getItem(SAVE)) || {
 let ren; try { ren = new T.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' }); } catch { $('wait').textContent = '이 브라우저에서는 3D 화면을 열 수 없다. 크롬이나 사파리 최신판으로 열어 보자.'; throw new Error('no webgl'); }
 const fonts = ['500 20px "Gothic A1"', '800 20px "Gothic A1"', '20px "Nanum Pen Script"'].map(f => document.fonts.load(f, '교실급훈시간표오늘떠든사람조용히진짜로월화수목금1교시자습3월9일요비둘기반장담임숙제집에가신호없음국영과사음악체약속지각안하우유마주않청소함앞뒷문가정통분실물급식동아당번육방송다시보내은어제도무사히뛰밥'));
 await Promise.race([Promise.all(fonts), new Promise(r => setTimeout(r, 2500))]).catch(() => { });
-ren.toneMapping = T.NeutralToneMapping; ren.toneMappingExposure = 1.02; ren.shadowMap.enabled = true; ren.shadowMap.type = T.PCFSoftShadowMap;
+ ren.toneMapping = T.NeutralToneMapping; ren.shadowMap.enabled = true; ren.shadowMap.type = T.PCFSoftShadowMap;
 const touch = matchMedia('(pointer:coarse)').matches; let dpr = Math.min(devicePixelRatio || 1, 2), dirty = 3, anim = 0;
 const cam = new T.PerspectiveCamera(24, 1, 1, 80), BACK = [new T.Color('#ecd9b4'), new T.Color('#a9d2ee')];
 const LIGHT = { sun: ['#ffe0a6', 5, '#fffaf0', 3], cloud: ['#eef2f5', 1.6, '#f2f5f8', 3.2], rain: ['#cfdbe6', .8, '#dfe7ef', 3], snow: ['#eaf3ff', 2.6, '#f6f9fc', 3.3] };
 // 교실 하나 = 장면 하나. 그림자는 바뀔 때만 한 번 굽는다.
 const side = () => {
   const scene = new T.Scene(), hemi = new T.HemisphereLight('#fff', '#d8bc9e', 2), sun = new T.DirectionalLight('#fff', 4), fill = new T.DirectionalLight('#fff', .7);
-  sun.position.set(-9, 6.1, -2.6); sun.castShadow = true; sun.shadow.mapSize.setScalar(touch ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -5.5, right: 5.5, top: 5.5, bottom: -5.5, near: 1, far: 24 }); sun.shadow.normalBias = .02; sun.shadow.bias = -.0006; sun.shadow.autoUpdate = false; fill.position.set(3, 8, 5);
+  sun.position.set(...SUN); sun.castShadow = true; sun.shadow.mapSize.setScalar(touch ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -5.5, right: 5.5, top: 5.5, bottom: -5.5, near: 1, far: 24 }); sun.shadow.normalBias = .02; sun.shadow.bias = -.0006; sun.shadow.autoUpdate = false; fill.position.set(3, 8, 5);
   scene.add(hemi, sun, fill); return { scene, hemi, sun, fill, room: null };
 };
 const S = [side(), side()];
+// 화면 단계. 2 전부, 1 가볍게(번지는 그림자·비친 창·빛줄기 끔), 0 효과 넣기 전 그대로. 주소에 ?look=0 을 붙이면 그 단계로 고정한다.
+const fixed = new URLSearchParams(location.search).get('look');
+function tier(n) { setTier(n); ren.toneMappingExposure = n ? 1.08 : 1.02; blobMat().opacity = n ? .16 : .42; for (const s of S) if (s.room) { light(s); if (n && !s.room.vol) chart(s); } dirty = 3; }
+function light(s) { const L = LIGHT[s.room.state.sky], n = look.tier; s.sun.color.set(L[0]); s.sun.intensity = L[1] * (n ? 1.4 : 1); s.hemi.color.set(L[2]); s.hemi.intensity = L[3] * (n ? .95 : 1); s.fill.intensity = n ? .45 : .7; }
+// 칸 지도는 물건 배치가 같으면 다시 쓴다(오늘 교실이 내일의 "어제"가 되므로 하루에 하나만 새로 만든다)
+const charts = [], mapKey = o => JSON.stringify({ ...START, ...o, sky: 0, date: 0 });
+function chart(s) {
+  const k = mapKey(s.room.state); let c = charts.find(c => c.k === k);
+  if (c) charts.splice(charts.indexOf(c), 1); else { const old = charts.length > 2 ? charts.pop() : null; c = { k, t: volume(s.room.group, old?.t) }; }
+  charts.unshift(c); s.room.vol = c.t; s.room.fog = fog(); s.room.group.add(s.room.fog); }
 function setRoom(i, state, hot) {
-  const s = S[i], L = LIGHT[state.sky]; if (s.room) { s.scene.remove(s.room.group); s.room.group.traverse(o => o.geometry && o.geometry.type !== 'PlaneGeometry' && o.geometry.dispose()); }
-  s.room = classroom(state, hot); s.scene.add(s.room.group); s.sun.color.set(L[0]); s.sun.intensity = L[1]; s.hemi.color.set(L[2]); s.hemi.intensity = L[3]; bake(s);
+  const s = S[i]; if (s.room) { s.scene.remove(s.room.group); s.room.group.traverse(o => o.geometry && o.geometry.type !== 'PlaneGeometry' && o.geometry.dispose()); }
+  s.room = classroom(state, hot); s.scene.add(s.room.group); light(s); if (look.tier) chart(s); bake(s); busy = false;
 }
 function bake(s) { // 벽과 천장을 다 세운 채로 그림자만 다시 그린다
   const z = s.room.zones, old = {}; for (const k in z) { old[k] = [z[k].scale.y, z[k].visible]; z[k].scale.y = 1; z[k].visible = true; } s.room.roof.visible = true; s.sun.shadow.needsUpdate = true;
-  ren.setScissorTest(true); ren.setScissor(0, 0, 1, 1); ren.render(s.scene, cam); s.room.roof.visible = false; for (const k in z) { [z[k].scale.y, z[k].visible] = old[k]; } dirty = 3;
+  ren.setScissorTest(true); ren.setScissor(0, 0, 1, 1); if (s.room.vol) use(s.room, 0, 0); ren.render(s.scene, cam); s.room.roof.visible = false; for (const k in z) { [z[k].scale.y, z[k].visible] = old[k]; } dirty = 3;
 }
 
 /* ---------- 화면 나누기와 카메라 ---------- */
@@ -178,7 +190,9 @@ addEventListener('resize', size); addEventListener('pagehide', () => mode === 'p
 cv.addEventListener('webglcontextlost', e => e.preventDefault()); cv.addEventListener('webglcontextrestored', () => { S.forEach(s => s.room && bake(s)); dirty = 5; });
 
 /* ---------- 매 장면 ---------- */
-let acc = 0, cnt = 0, busy = false;
+let acc = 0, cnt = 0, worst = 0, busy = false; // worst: 한 번 튄 프레임은 빼고 센다
+// 느리면: 해상도 조금 → 효과 한 단계 → 예전 화면 → 해상도 더
+function slower() { if (dpr > 1.45) { dpr = Math.max(1.4, dpr * .84); size(); } else if (look.tier && !fixed) tier(look.tier - 1); else if (dpr > .85) { dpr = Math.max(.8, dpr * .84); size(); } }
 function step(dt) {
   if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('on');
   if (mode === 'title') { view.az += calm ? 0 : dt * .16; to.az = view.az; if (!calm) dirty = 2; }
@@ -192,11 +206,11 @@ function step(dt) {
   if (cur && anim) { anim = 0; for (const d of cur.diffs) if (d.pop < 1) { d.pop = Math.min(1, d.pop + dt / .55); anim = 1; const s = 1 + Math.sin(d.pop * Math.PI * 2.5) * .28 * (1 - d.pop); for (const q of S) for (const g of q.room.movers[d.key] || []) { q.room.boxes[d.key].box.getCenter(tv); g.scale.setScalar(s); g.position.copy(tv).multiplyScalar(1 - s); } dirty = 2; } }
 }
 function draw() {
-  ren.setScissorTest(true); const one = split <= 0; for (const i of one ? [0] : [0, 1]) { const r = rects[i], y = H - r.y - r.h, j = one && mode !== 'title' ? solo : i; aim(r); ren.setViewport(r.x, y, r.w, r.h); ren.setScissor(r.x, y, r.w, r.h); ren.setClearColor(BACK[mode === 'title' ? 1 : j]); if (S[j].room) ren.render(S[j].scene, cam); placeMarks(j, r, one); }
+  ren.setScissorTest(true); const one = split <= 0; for (const i of one ? [0] : [0, 1]) { const r = rects[i], y = H - r.y - r.h, j = one && mode !== 'title' ? solo : i; aim(r); ren.setViewport(r.x, y, r.w, r.h); ren.setScissor(r.x, y, r.w, r.h); ren.setClearColor(BACK[mode === 'title' ? 1 : j]); if (S[j].room?.vol) use(S[j].room, r.x * dpr, y * dpr); if (S[j].room) ren.render(S[j].scene, cam); placeMarks(j, r, one); }
 }
 function loop(t) {
   requestAnimationFrame(loop); const raw = last ? (t - last) / 1000 : .016; last = t; if (document.hidden) return; step(Math.min(raw, .1)); if (dirty <= 0) { busy = false; return; } dirty--; draw();
-  if (busy && raw < .2) { acc += raw; if (++cnt === 40) { if (acc / cnt > .025 && dpr > .85) { dpr = Math.max(.8, dpr * .84); size(); } acc = cnt = 0; } } busy = true; // 느리면 해상도를 낮춘다
+  if (busy && raw < .8) { acc += raw; worst = Math.max(worst, raw); if (++cnt >= 40 || acc > 1.2 && cnt > 5) { const slow = (acc - worst) / (cnt - 1) > .025; if (slow) slower(); busy = !slow; acc = cnt = worst = 0; return; } } busy = true;
 }
 
 /* ---------- 시작 ---------- */
@@ -204,5 +218,5 @@ const saved = store.get(), kept = window.claude?.hot?.data?.game || saved.game;
 G = kept?.state && kept.base && kept.day <= 4 ? kept : firstWeek(); try { window.claude?.hot?.snapshot?.(() => ({ game: G })); } catch { }
 function titleText() { const s = store.get(), n = Object.keys(s.seen || {}).length; $('start').textContent = G.prog ? '하던 판 이어서' : G.day > G.from || G.week > 1 ? `${G.week > 1 ? G.week + '주차 ' : ''}${DAYS[G.day]}부터` : '시작'; $('fresh').hidden = G.day <= G.from; $('albumB').textContent = `일지 모음 ${Math.min(n, TOTAL)}/${TOTAL}`; $('best').hidden = !s.clean; $('best').textContent = `참 잘했어요 ${s.clean || 0}번`; }
 titleText();
-S[1].room = null; $('title').hidden = false; $('wait').hidden = true; size(); setRoom(0, G.state, []); requestAnimationFrame(loop);
-window.__game = { S, view, to, ren, EVENTS, ROOM, setRoom, draw, step, begin, tap, box2, spotOf, T, cam, rects: () => rects, get G() { return G; }, set G(v) { G = v; }, get cur() { return cur; }, get mode() { return mode; }, set dirty(v) { dirty = v; }, set split(v) { split = splitTo = v; layout(); } };
+S[1].room = null; $('title').hidden = false; $('wait').hidden = true; size(); tier(fixed ? clamp(+fixed | 0, 0, 2) : 2); setRoom(0, G.state, []); requestAnimationFrame(loop);
+window.__game = { tier, look, S, view, to, ren, EVENTS, ROOM, setRoom, draw, step, begin, tap, box2, spotOf, T, cam, rects: () => rects, get G() { return G; }, set G(v) { G = v; }, get cur() { return cur; }, get mode() { return mode; }, set dirty(v) { dirty = v; }, set split(v) { split = splitTo = v; layout(); } };

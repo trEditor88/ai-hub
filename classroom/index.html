@@ -85,7 +85,7 @@ h1{margin:0;font-weight:800;font-size:clamp(42px,6.4vw,76px);line-height:1.02;le
 @media(max-height:480px){#title p{max-width:15em!important}h1{font-size:40px}#title{top:18px}#title p{margin:8px 0 12px;font-size:15px}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important}}
 </style>
-<script type="importmap">{"imports":{"three":"./js/three.module.min.js"}}</script>
+<script type="importmap">{"imports":{"three":"./js/three.module.min.js","./js/kit.js":"./js/kit.js?v=4","./js/classroom.js":"./js/classroom.js?v=4","./js/look.js":"./js/look.js?v=4"}}</script>
 </head><body>
 <canvas id="c" aria-label="어제 교실과 오늘 교실. 끌면 돌아가고, 달라진 데를 누르면 표시된다"></canvas>
 <svg id="ink" aria-hidden="true"></svg>
@@ -106,5 +106,5 @@ h1{margin:0;font-weight:800;font-size:clamp(42px,6.4vw,76px);line-height:1.02;le
 <button id="back" hidden>일지 보기</button>
 <section id="album" hidden><header><h2 id="ah"></h2><button class="main" id="aclose">닫기</button></header><div id="aline"></div><div id="agrid"></div></section>
 <div id="wait">교실 여는 중</div>
-<script type="module" src="./js/main.js?v=3"></script>
+<script type="module" src="./js/main.js?v=4"></script>
 </body></html>

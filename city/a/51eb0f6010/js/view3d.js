@@ -5,8 +5,9 @@
 //  · 연기·불·폭발·먼지·미사일·소방차 물줄기는 v3d_fx.js
 // 게임 규칙·저장 형식은 건드리지 않는다. 시뮬레이션은 그대로 돌고, 이 파일은 보여 주기만 한다.
 import { W, H, isHW, TERRAIN } from './config.js';
-import { TYPES as CAR, PAINT } from './vehicles.js';
-import { hsl3, ZS } from './cap3d.js';
+import { TYPES as CAR } from './vehicles.js';
+import { Cars3D } from './v3d_cars.js';
+import { ZS } from './cap3d.js';
 import { VB, CHUNK, chunkSigs, buildChunk, buildingProto } from './v3d_mesh.js';
 import { FX3D, LIGHT_GLSL } from './v3d_fx.js';
 import { INST_VS } from './v3d_inst.js';
@@ -35,8 +36,8 @@ const M = {
 // ───────── 셰이더 ─────────
 const COMMON = `#version 300 es
 precision highp float; precision highp sampler2DShadow;
-uniform vec3 uSun, uSunCol, uAmbSky, uAmbGnd, uFogCol, uCam, uSkyRef;
-uniform float uFogDen, uNight, uTime, uShadowOn, uLit, uSTex;
+uniform vec3 uSun, uSunCol, uAmbSky, uAmbGnd, uFogCol, uCam, uSkyRef, uZen, uHor;
+uniform float uCloud, uFogDen, uNight, uTime, uShadowOn, uLit, uSTex;
 uniform mat4 uSVP; uniform sampler2DShadow uShadow;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
@@ -51,13 +52,16 @@ float shadowAt(vec3 wp, float ndl){
   vec2 e = abs(c.xy - .5) * 2.;
   return mix(s / 9., 1., smoothstep(.88, 1., max(e.x, e.y)));
 }
+vec3 skyAt(vec3 r){ return mix(uFogCol, mix(uHor, uZen, pow(clamp(r.y, 0., 1.), .45)), smoothstep(-.02, .06, r.y)); }
+// 땅에 흘러가는 구름 그늘
+float cloudShade(vec2 p){ float d = vnoise(p * .04 + uTime * vec2(.03, .012)) * .66 + vnoise(p * .1 - uTime * .015 + 7.) * .34; return 1. - .5 * (1. - uNight) * smoothstep(mix(.66, .3, uCloud), mix(.84, .6, uCloud), d); }
 ${LIGHT_GLSL}vec3 lit(vec3 alb, vec3 n, vec3 wp, float ao, float wrap){
   float d = dot(n, uSun), ndl = clamp(d * (1. - wrap) + wrap, 0., 1.);
   float sh = shadowAt(wp + n * .03, max(d, 0.));
   vec3 amb = mix(uAmbGnd, uAmbSky, n.y * .5 + .5) * ao;
-  return alb * (amb + uSunCol * ndl * mix(1., sh, uShadowOn) + glowAt(wp, n));
+  return alb * (amb + uSunCol * ndl * mix(1., sh, uShadowOn) * cloudShade(wp.xz) + glowAt(wp, n));
 }
-vec3 fogged(vec3 c, vec3 wp){ float d = length(wp - uCam); return mix(c, uFogCol, 1. - exp(-pow(d * uFogDen, 1.5))); }
+vec3 fogged(vec3 c, vec3 wp){ vec3 v = wp - uCam; float d = length(v); return mix(c, uFogCol + uSunCol * pow(max(dot(v / d, uSun), 0.), 5.) * .09 * (1. - uNight), 1. - exp(-pow(d * uFogDen, 1.5))); }
 vec3 tone(vec3 x){ x *= .56; vec3 a = x * (2.51 * x + .03), b = x * (2.43 * x + .59) + .14; return pow(clamp(a / b, 0., 1.), vec3(1. / 2.2)); }
 vec3 lin(vec3 c){ return c * (c * (c * .305306011 + .682171111) + .012522878); }
 `;
@@ -86,18 +90,31 @@ void main(){
   if (vMat == 1.) { // 창문 격자: 칸마다 유리 한 장, 밤에는 일부만 불이 켜진다
     vec2 cell = floor(vUV), f = fract(vUV) - .5;
     if (abs(f.x) > vFr.x * .5 || abs(f.y) > vFr.y * .5) discard;
-    float h = hash(cell + vSeed * .137), fr = pow(1. - max(dot(n, V), 0.), 3.);
-    alb = mix(alb * .6, uSkyRef * .8, .07 + .6 * fr);
-    vec3 warm = mix(vec3(1., .74, .40), vec3(.72, .86, 1.), step(.82, hash(cell * 1.7 + vSeed)));
-    em = (vSeed < 65000. ? step(h, uLit) : 0.) * warm * (1.1 + 1.0 * hash(cell + 3.1)) * uNight; ao = 1.;
+    float h = hash(cell + vSeed * .137), h2 = hash(cell * 1.7 + vSeed * .31), fr = pow(1. - max(dot(n, V), 0.), 3.), wall = smoothstep(.62, .9, vFr.x) * smoothstep(.5, .8, vFr.y);
+    // 낮: 창마다 유리가 아주 조금씩 기울어 하늘·건너편·해가 다르게 비친다. 통유리 건물일수록 많이 비친다
+    vec3 g = normalize(n + (vec3(h, hash(cell + 9.1), h2) - .5) * .05), rf = reflect(-V, g);
+    vec3 env = rf.y > 0. ? skyAt(rf) * (.8 + .35 * fbm(rf.xz / (rf.y + .3) * 1.5 + uTime * .006)) : mix(uFogCol * .5, uAmbGnd * .6, clamp(-rf.y * 3., 0., 1.));
+    alb = mix(alb * .55, vec3(.02), wall * .5);
+    em = env * (.10 + .22 * wall + .62 * fr) * (h2 < .2 ? .55 : 1.) + uSunCol * pow(max(dot(rf, uSun), 0.), 420.) * 5. * shadowAt(vW + n * .03, 1.);
+    // 밤: 창마다 켜지는 때·밝기·빛깔이 다르고, 사무실은 한 층이 통째로 켜져 있기도 하다
+    float busy = .55 + .9 * hash(vec2(vSeed, 4.7)), on = step(h, uLit * busy + .06 * sin(uTime * .03 + h2 * 6.283)), floorOn = wall * step(hash(vec2(cell.y, vSeed)), .16) * step(h, .9);
+    vec3 lampC = h2 < .5 ? vec3(1., .66, .33) : h2 < .78 ? vec3(1., .82, .58) : h2 < .94 ? vec3(.86, .93, 1.) : vec3(.45, .62, 1.) * (.75 + .25 * sin(uTime * 5. + h * 40.));
+    float inside = mix(.55, 1.15, smoothstep(-.5, .45, f.y / max(vFr.y, .1))) * (h2 > .3 && h2 < .42 && f.x > 0. ? .35 : 1.); // 천장 쪽이 밝고, 커튼을 반만 친 집도 있다
+    em += (vSeed < 65000. ? max(on, floorOn) : 0.) * lampC * inside * (.3 + 1.05 * hash(cell + 3.1)) * uNight; ao = 1.;
   } else if (vMat == 2.) { // 밤에만 켜지는 불빛 면
     if (uNight < .04 || vSeed > 65000. || hash(vec2(vSeed, vSeed * .37)) > uLit + .2) discard;
-    alb = vec3(0.); em = vec3(1., .78, .46) * 1.9 * uNight;
+    alb = vec3(0.); em = vec3(1., .74, .42) * 1.25 * uNight;
   } else if (vMat == 3.) { wrap = .45; alb *= .85 + .3 * hash(floor(vW.xz * 9.)); }
+  else if (vMat == 5.) { float fr = pow(1. - max(dot(n, V), 0.), 4.); em = uSkyRef * (.05 + .45 * fr) * (.4 + .6 * max(n.y, 0.)) + uSunCol * pow(max(dot(reflect(-uSun, n), V), 0.), 60.) * .5 * shadowAt(vW, 1.); } // 자동차 칠: 하늘과 해가 비친다
   else if (vMat == 6.) alb = mix(vec3(.02, .03, .04), uSkyRef, .15 + .6 * pow(1. - max(dot(n, V), 0.), 3.)); // 차창
   else if (vMat == 7.) { // 등: 켜지는 방식은 v3d_inst.js BULB
     float m = floor(vUV.y * 256. + .5), on = m == 0. ? uNight : m == 1. ? vSeed : m == 2. ? 1. : abs(vSeed - (m - 2.)) < .5 ? 1. : 0.;
     em = alb * vUV.x * on; alb *= .35;
+  }
+  if (vMat == 8.) { // 맵 밖 산: 숲과 바위
+    float hgt = vC.a * 60., k = fbm(vW.xz * .16), d = vnoise(vW.xz * 1.1 + vW.y); ao = 1.;
+    vec3 wood = mix(vec3(.045, .085, .035), vec3(.10, .15, .06), d) * (.8 + .5 * k), rock = vec3(.24, .22, .20) * (.7 + .6 * d);
+    alb = mix(wood, rock, smoothstep(.62, .5, n.y + .22 * (k - .5)) * .8 + .5 * smoothstep(18., 28., hgt + k * 10.)); alb = mix(alb, vec3(.86, .89, .93), smoothstep(27., 32., hgt + k * 6.) * smoothstep(.45, .7, n.y));
   }
   vec3 c = lit(alb, n, vW, ao, wrap) + em;
   o = vec4(tone(fogged(c, vW)), 1.);
@@ -199,13 +216,13 @@ void main(){
       alb *= 1. - .10 * (band(abs(l), .17, .035));
       if (hw) {
         alb = mix(alb, vec3(.62, .62, .6), band(l, 0., .028));
-        alb = mix(alb, wht, band(abs(l), .43, .008) + band(abs(l), .285, .007) * dash);
+        alb = mix(alb, wht, band(abs(l), .43, .008) + (band(abs(l), .29, .006) + band(abs(l), .158, .006)) * dash);
       } else if (road == 5) {
         alb = mix(alb, mix(vec3(.25, .42, .16), vec3(.6, .6, .58), step(.026, abs(l))), band(l, 0., .034));
-        alb = mix(alb, wht, band(abs(l), .30, .006) * dash + band(abs(l), .5 - sw - .02, .006));
+        alb = mix(alb, wht, band(abs(l), .20, .006) * dash + band(abs(l), .5 - sw - .02, .006));
       } else if (road == 2) {
         alb = mix(alb, yel, band(abs(l), .016, .006));
-        alb = mix(alb, wht, band(abs(l), .5 - sw - .025, .006));
+        alb = mix(alb, wht, band(abs(l), .5 - sw - .025, .006) + band(abs(l), .187, .005) * dash);
       } else if (road == 1) alb = mix(alb, yel, band(l, 0., .009) * dash);
       // 이 칸 끝이 교차로에 닿으면 그 앞에 건널목과 정지선 (오른쪽 통행 → 들어오는 쪽 차로에만 정지선)
       if (!hw && road != 4 && !outside) {
@@ -248,13 +265,14 @@ void main(){
     float e = .08;
     vec2 gr = vec2(fbm(w1 + vec2(e, 0.)) - fbm(w1 - vec2(e, 0.)), fbm(w1 + vec2(0., e)) - fbm(w1 - vec2(0., e))) * 1.6
             + vec2(vnoise(w2 + vec2(e, 0.)) - vnoise(w2 - vec2(e, 0.)), vnoise(w2 + vec2(0., e)) - vnoise(w2 - vec2(0., e))) * .5;
-    vec3 wn = normalize(vec3(-gr.x, .55, -gr.y));
+    gr *= 1. - .9 * smoothstep(.02, .3, px); // 멀리서는 물결이 고르게 뭉갠 거울처럼
+    vec3 wn = normalize(vec3(-gr.x, .55, -gr.y)), rf = reflect(-V, wn); rf.y = abs(rf.y);
     float depth = smoothstep(.5, 1., soft.a);
     vec3 wc = mix(vec3(.10, .24, .23), vec3(.022, .085, .145), depth);
     float fr = .04 + .96 * pow(1. - max(dot(V, wn), 0.), 4.);
     float shw = shadowAt(vW, 1.);
     vec3 wl = wc * (mix(uAmbGnd, uAmbSky, .9) + uSunCol * max(uSun.y, 0.) * mix(.45, 1., shw));
-    wl = mix(wl, uSkyRef * 1.15, clamp(fr, 0., 1.) * .8);
+    wl = mix(wl, skyAt(rf) * .95, clamp(fr, 0., 1.) * .8);
     float sp = pow(max(dot(reflect(-uSun, wn), V), 0.), 220.);
     wl += uSunCol * sp * 1.6 * shw;
     wl += glowAt(vW, vec3(0., 1., 0.)) * .22;
@@ -275,7 +293,7 @@ void main(){
       float r2 = dot(p - lp, p - lp);
       glow += exp(-r2 * 4.5) * 3.2 + exp(-r2 * 260.) * 9.;
     }
-    c += alb * vec3(1., .72, .38) * glow * uNight * (water > 0. ? .25 : 1.);
+    c += alb * vec3(1., .72, .38) * glow * uNight * (water > 0. ? .25 : road > 0 ? 1. : .3);
   }
   o = vec4(tone(fogged(c, vW)), 1.);
 }`;
@@ -283,51 +301,50 @@ void main(){
 const SKY_VS = `#version 300 es
 layout(location=0) in vec2 aP; out vec2 vP; void main(){ vP = aP; gl_Position = vec4(aP, .9999, 1.); }`;
 const SKY_FS = COMMON + `
-uniform vec3 uFwd, uRight, uUp, uZen, uHor; uniform vec2 uTan;
+uniform vec3 uFwd, uRight, uUp, uMoon; uniform vec2 uTan;
 in vec2 vP; out vec4 o;
 void main(){
-  vec3 r = normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y);
-  float t = clamp(r.y, 0., 1.);
-  vec3 c = mix(uHor, uZen, pow(t, .45));
-  c = mix(uFogCol, c, smoothstep(-.02, .06, r.y));
-  float s = max(dot(r, uSun), 0.);
-  c += uSunCol * (pow(s, 900.) * 6. + pow(s, 12.) * .10) * (1. - uNight);
-  if (uNight > .3 && r.y > 0.) { vec2 g = floor(r.xz / (r.y + .35) * 160.); c += step(.9965, hash(g)) * uNight * (.4 + .6 * hash(g + 7.)) * smoothstep(0., .25, r.y); }
+  vec3 r = normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y), c = skyAt(r);
+  float s = max(dot(r, uSun), 0.), day = 1. - uNight;
+  c += uSunCol * (smoothstep(.99955, .99985, s) * 9. + pow(s, 900.) * 3. + pow(s, 12.) * .10 + pow(s, 5.) * .09) * day * (1. - uCloud * .7);
+  // 별과 달
+  if (uNight > .05 && r.y > 0.) {
+    vec2 g = r.xz / (r.y + .35) * 150., id = floor(g), q = fract(g) - .5 - (vec2(hash(id + 3.), hash(id + 5.)) - .5) * .6; float h = hash(id);
+    c += step(.992, h) * smoothstep(.32, .05, length(q)) * uNight * (.35 + 1.1 * hash(id + 7.)) * (.8 + .2 * sin(uTime * 3. + h * 900.)) * smoothstep(0., .2, r.y);
+    float m = dot(r, uMoon); const float R = .021;
+    if (m > 0.) {
+      vec3 mx = normalize(cross(vec3(0., 1., 0.), uMoon)), my = cross(uMoon, mx); vec2 d = vec2(dot(r, mx), dot(r, my)) / R; float l = length(d);
+      float disc = 1. - smoothstep(.96, 1.02, l); vec3 mn = vec3(d, sqrt(max(0., 1. - l * l)));
+      float ph = smoothstep(-.05, .25, dot(mn, normalize(vec3(.75, .25, .62)))), sea = smoothstep(.42, .6, fbm(d * 1.6 + 4.));
+      c = mix(c, vec3(1.25, 1.2, 1.08) * (1. - .33 * sea) * (.05 + .95 * ph), disc * uNight) + vec3(.35, .42, .6) * (exp(-l * .9) * .5 + exp(-l * .16) * .13) * uNight * (1. - disc);
+    }
+  }
+  // 구름: 멀수록 납작하게 겹친다. 해 쪽이 밝고 아래가 어둡다
+  float up = r.y + .10; 
+  if (r.y > 0.) {
+    vec2 p = r.xz / up * 1.15 + uCam.xz * .003 + uTime * vec2(.0065, .0025);
+    float w = fbm(p * .9 + 3.), d = fbm(p * 1.5 + w * .9) + (fbm(p * 6.5) - .47) * .22, th = mix(.60, .26, uCloud);
+    float a = smoothstep(th, th + .17, d) * smoothstep(.0, .09, r.y);
+    float d2 = fbm((p + uSun.xz * .16) * 1.5 + w * .9), lightSide = clamp(.62 + (d - d2) * 2.6, .15, 1.25) * mix(1., .55, smoothstep(th + .1, th + .5, d));
+    vec3 cc = mix(uAmbSky * 1.1 + uHor * .25, uHor * .55, uCloud * .5) + uSunCol * lightSide * .34 * (1. - uCloud * .45);
+    c = mix(c, mix(uFogCol, cc, smoothstep(0., .16, r.y)), a * .93);
+  }
   o = vec4(tone(c), 1.);
 }`;
 
-const CAR_VS = `#version 300 es
-layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in float aPart;
-layout(location=3) in vec4 iPos; layout(location=4) in vec4 iDim; layout(location=5) in vec3 iCol;
-uniform mat4 uVP;
-out vec3 vW; out vec3 vN; out vec3 vC; flat out float vPart;
-void main(){
-  vec3 f = vec3(iPos.z, 0., iPos.w), r = vec3(-iPos.w, 0., iPos.z);
-  vec3 p = vec3(iPos.x, 0., iPos.y) + f * (aP.x * iDim.x) + r * (aP.z * iDim.y) + vec3(0., aP.y * iDim.z, 0.);
-  vW = p; vN = f * aN.x + r * aN.z + vec3(0., aN.y, 0.); vC = iCol; vPart = aPart;
-  gl_Position = uVP * vec4(p, 1.);
-}`;
-const CAR_FS = COMMON + `
-in vec3 vW; in vec3 vN; in vec3 vC; flat in float vPart; out vec4 o;
-void main(){
-  vec3 n = normalize(vN), V = normalize(uCam - vW), alb = lin(vC), em = vec3(0.);
-  if (vPart == 1.) alb = mix(vec3(.02, .03, .04), uSkyRef, .15 + .6 * pow(1. - max(dot(n, V), 0.), 3.));
-  else if (vPart == 2.) { alb = vec3(.9, .9, .85); em = vec3(1., .95, .8) * 2.5 * uNight; }
-  else if (vPart == 3.) { alb = vec3(.5, .03, .02); em = vec3(1., .08, .04) * 1.6 * uNight; }
-  o = vec4(tone(fogged(lit(alb, n, vW, 1., 0.) + em, vW)), 1.);
-}`;
 // 전조등이 길에 깔리는 빛 (밤, 더하기 합성)
 const BEAM_VS = `#version 300 es
 layout(location=0) in vec2 aP; layout(location=3) in vec4 iPos; layout(location=4) in vec4 iDim;
 uniform mat4 uVP; out vec2 vP;
 void main(){ vec3 f = vec3(iPos.z, 0., iPos.w), r = vec3(-iPos.w, 0., iPos.z);
-  vec3 p = vec3(iPos.x, .012, iPos.y) + f * (iDim.x + .02 + (aP.x * .5 + .5) * .75) + r * aP.y * .2;
+  vec3 p = vec3(iPos.x, iDim.z + .012, iPos.y) + f * (iDim.x + .02 + (aP.x * .5 + .5) * .75) + r * aP.y * .2;
   vP = aP; gl_Position = uVP * vec4(p, 1.); }`;
 const BEAM_FS = `#version 300 es
 precision highp float; uniform float uNight; in vec2 vP; out vec4 o;
 void main(){ float a = (1. - smoothstep(-.9, 1., vP.x)) * (1. - smoothstep(.2, 1., abs(vP.y))) * smoothstep(-1., -.8, vP.x);
   o = vec4(vec3(1., .9, .68) * a * .55 * uNight, 1.); }`;
 
+const ROAD_Y = 0; // 길 높이 (다리 위는 뒤에 더한다)
 function program(gl, vs, fs) {
   const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('3D 셰이더: ' + gl.getShaderInfoLog(s)); return s; };
   const p = gl.createProgram();
@@ -335,24 +352,6 @@ function program(gl, vs, fs) {
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('3D 셰이더 연결: ' + gl.getProgramInfoLog(p));
   const loc = new Map();
   return { p, u: (name) => { let l = loc.get(name); if (l === undefined) { l = gl.getUniformLocation(p, name); loc.set(name, l); } return l; } };
-}
-
-// 차 한 대의 모양 (단위 상자: 길이 ±1, 높이 0~1, 폭 ±1) — 몸통 + 유리 덮개 + 앞뒤 등
-function carMesh() {
-  const v = [], idx = [];
-  const quad = (a, b, c, d, n, part) => { const s = v.length / 7; for (const p of [a, b, c, d]) v.push(...p, ...n, part); idx.push(s, s + 1, s + 2, s, s + 2, s + 3); };
-  const box = (x0, x1, y0, y1, z0, z1, part) => {
-    quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], part); quad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1, 0, 0], part);
-    quad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1], part); quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], part);
-    quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], part);
-  };
-  box(-1, 1, 0.14, 0.6, -1, 1, 0);
-  box(-0.62, 0.42, 0.6, 1, -0.86, 0.86, 1);
-  for (const s of [-1, 1]) {
-    quad([1.01, 0.3, s * 0.45], [1.01, 0.3, s * 0.9], [1.01, 0.5, s * 0.9], [1.01, 0.5, s * 0.45], [1, 0, 0], 2);
-    quad([-1.01, 0.34, s * 0.45], [-1.01, 0.34, s * 0.9], [-1.01, 0.52, s * 0.9], [-1.01, 0.52, s * 0.45], [-1, 0, 0], 3);
-  }
-  return { v: new Float32Array(v), idx: new Uint16Array(idx) };
 }
 
 export class View3D {
@@ -411,11 +410,10 @@ export class View3D {
     try {
       this.pMesh = program(gl, MESH_VS, MESH_FS); this.pInst = program(gl, INST_VS, MESH_FS); this.pInstD = program(gl, INST_VS, DEPTH_FS); this.pDepth = program(gl, MESH_VS, DEPTH_FS);
       this.pGround = program(gl, GROUND_VS, GROUND_FS); this.pSky = program(gl, SKY_VS, SKY_FS);
-      this.pCar = program(gl, CAR_VS, CAR_FS); this.pCarD = program(gl, CAR_VS, DEPTH_FS);
       this.pBeam = program(gl, BEAM_VS, BEAM_FS);
       this.lite = ['low', 'lowest'].includes(this.app.gfx.q) || this.app.device.profile === 'mobile';
       this.fx = new FX3D(this, gl, program, COMMON);
-      this.land = new Land(gl, this.lite);
+      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl);
     } catch (e) { console.error(e); this.gl = null; return false; }
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     // 하늘(화면 전체 삼각형)·땅(넓은 사각형)·빛/연기용 사각형
@@ -423,21 +421,12 @@ export class View3D {
     buf(new Float32Array([-1, -1, 3, -1, -1, 3])); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.vaoGround = gl.createVertexArray(); gl.bindVertexArray(this.vaoGround);
     this.groundBuf = buf(new Float32Array(12), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    // 차
-    const cm = carMesh();
-    this.carN = cm.idx.length; this.carCap = 1024; this.carData = new Float32Array(this.carCap * 11);
-    this.vaoCar = gl.createVertexArray(); gl.bindVertexArray(this.vaoCar);
-    buf(cm.v);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
-    buf(cm.idx, gl.ELEMENT_ARRAY_BUFFER);
-    this.carBuf = buf(this.carData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-    const inst = () => { for (const [l, n, o] of [[3, 4, 0], [4, 4, 16], [5, 3, 32]]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 44, o); gl.vertexAttribDivisor(l, 1); } };
-    inst();
+    // 전조등 빛
+    this.beamCap = 256; this.beamData = new Float32Array(this.beamCap * 8); this.beamBuf = buf(this.beamData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+    const inst = () => { for (const [l, o] of [[3, 0], [4, 16]]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 4, gl.FLOAT, false, 32, o); gl.vertexAttribDivisor(l, 1); } };
     this.vaoBeam = gl.createVertexArray(); gl.bindVertexArray(this.vaoBeam);
     buf(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1])); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); inst();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.beamBuf); inst();
     gl.bindVertexArray(null);
     // 그림자 지도
     this.sRes = this.lite ? 1024 : 2048;
@@ -561,14 +550,19 @@ export class View3D {
     // 해는 남쪽(2D 그림에서 밝게 칠한 왼쪽 면)에서 비추며 아침→저녁으로 돈다 → 그림자가 화면 옆으로 길게 눕는다. 밤에는 달이 같은 쪽 높이에서 비춘다
     const el = night > 0.5 ? 50 * DEG : Math.max(9, sun * 50) * DEG, az = (108 + (phase - 0.5) * 80) * DEG;
     const dir = [Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)];
-    const day = { sun: [2.3, 2.15, 1.9], sky: [0.30, 0.40, 0.66], gnd: [0.22, 0.20, 0.17], fog: [0.60, 0.72, 0.88], zen: [0.16, 0.36, 0.78], hor: [0.66, 0.79, 0.95] };
-    const gold = { sun: [2.7, 1.45, 0.66], sky: [0.42, 0.40, 0.62], gnd: [0.30, 0.22, 0.2], fog: [0.92, 0.60, 0.42], zen: [0.20, 0.27, 0.56], hor: [1.0, 0.62, 0.36] };
-    const dark = { sun: [0.16, 0.22, 0.36], sky: [0.05, 0.075, 0.16], gnd: [0.03, 0.035, 0.06], fog: [0.02, 0.035, 0.075], zen: [0.006, 0.012, 0.04], hor: [0.03, 0.05, 0.11] };
+    const day = { sun: [2.2, 2.06, 1.82], sky: [0.42, 0.52, 0.76], gnd: [0.33, 0.30, 0.25], fog: [0.52, 0.66, 0.88], zen: [0.09, 0.27, 0.78], hor: [0.50, 0.70, 0.98] };
+    const gold = { sun: [3.0, 1.42, 0.56], sky: [0.50, 0.46, 0.66], gnd: [0.36, 0.27, 0.24], fog: [0.90, 0.47, 0.28], zen: [0.17, 0.25, 0.58], hor: [1.05, 0.50, 0.24] };
+    const dark = { sun: [0.16, 0.22, 0.36], sky: [0.05, 0.075, 0.16], gnd: [0.03, 0.035, 0.06], fog: [0.036, 0.042, 0.072], zen: [0.007, 0.013, 0.04], hor: [0.075, 0.066, 0.095] }; // 밤 지평선은 도시 불빛으로 불그스름하다
     const L = {};
     for (const k of Object.keys(day)) L[k] = mix3(mix3(day[k], gold[k], golden), dark[k], night);
+    // 구름이 두꺼우면 해가 약해지고 온 하늘이 고르게 잿빛이 된다
+    const cloud = R.wx ? R.wx.cloud : 0.22, dull = smooth((cloud - 0.45) / 0.5), grey = (c, k) => { const l = c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15; return mix3(c, [l * k, l * k * 1.02, l * k * 1.06], dull * 0.8); };
+    L.sun = L.sun.map((v) => v * (1 - 0.72 * dull)); L.sky = grey(L.sky, 1.12); L.gnd = grey(L.gnd, 1.1); L.fog = grey(L.fog, 0.85); L.zen = grey(L.zen, 1.25); L.hor = grey(L.hor, 0.85); L.cloud = cloud;
+    const q = tod > DAY_PART ? (tod - DAY_PART) / (1 - DAY_PART) : 0, me = (4 + 5.5 * Math.sin(Math.PI * q)) * DEG, ma = (200 + q * 110) * DEG; // 달: 해 진 쪽 맞은편에서 떠올라 낮게 지나간다
+    L.moon = [Math.cos(ma) * Math.cos(me), Math.sin(me), Math.sin(ma) * Math.cos(me)];
     L.dir = dir; L.night = night; L.golden = golden;
-    L.shadow = night > 0.5 ? 0.55 : clamp(sun / 0.1, 0, 1);
-    L.lit = 0.2 + 0.4 * (1 - smooth((tod - 0.86) / 0.1)); // 깊은 밤으로 갈수록 켜진 창이 줄어든다
+    L.shadow = (night > 0.5 ? 0.55 * smooth((night - 0.5) * 3) : clamp(sun / 0.06, 0, 1)) * (1 - 0.6 * dull);
+    L.lit = 0.16 + 0.42 * (1 - smooth((tod - 0.86) / 0.1)); // 깊은 밤으로 갈수록 켜진 창이 줄어든다
     this.L = L;
   }
 
@@ -703,7 +697,7 @@ export class View3D {
     // 시뮬레이션에 딸린 움직임은 2D 렌더러의 것을 그대로 돌린다 (차·구급 출동)
     R.time += dt;
     R.emergency.update(dt, speed);
-    R.updateCars(dt, speed);
+    const far = this.cam.dist, fw = this.fwd || [0, 0, 0]; R.updateCars(dt, speed, { x: this.cam.x + fw[0] * far * 0.25, y: this.cam.z + fw[2] * far * 0.25, r: clamp(far * 1.1 + 9, 14, 95) }, R.q.cars ? (this.lite ? 240 : 700) : 0);
     R.strikes.update(dt); R.strikes.shakeCanvas(this.canvas); // 날아가던 미사일은 3D 에서도 떨어진다
     this.light(dt, speed);
     this.keyMove(dt); this.moveCam(dt); this.matrices();
@@ -711,7 +705,7 @@ export class View3D {
     this.syncT += dt;
     if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); }
     this.buildQueued(this.queue.length > 40 ? 14 : 5);
-    const L = this.L, nCars = this.fillCars();
+    const L = this.L, nBeam = this.fillCars();
     this.fx.step(dt, speed); this.fx.collect();
 
     // 1) 그림자 지도: 해 쪽에서 본 깊이 (보는 곳 둘레만)
@@ -731,7 +725,7 @@ export class View3D {
       }
       gl.useProgram(this.pInstD.p); gl.uniformMatrix4fv(this.pInstD.u('uVP'), false, this.svp); gl.uniform1f(this.pInstD.u('uTime'), this.time); gl.uniform1f(this.pInstD.u('uDepth'), 1);
       this.land.draw((q) => q.x1 > tx - rad - 2 && q.x0 < tx + rad + 2 && q.y1 > tz - rad - 2 && q.y0 < tz + rad + 2);
-      if (nCars) { gl.useProgram(this.pCarD.p); gl.uniformMatrix4fv(this.pCarD.u('uVP'), false, this.svp); gl.bindVertexArray(this.vaoCar); gl.drawElementsInstanced(gl.TRIANGLES, this.carN, gl.UNSIGNED_SHORT, 0, nCars); }
+      this.cars.draw();
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
@@ -748,7 +742,7 @@ export class View3D {
       gl.uniformMatrix4fv(P.u('uVP'), false, this.vp);
       gl.uniform3fv(P.u('uSun'), L.dir); gl.uniform3fv(P.u('uSunCol'), L.sun); gl.uniform3fv(P.u('uAmbSky'), L.sky); gl.uniform3fv(P.u('uAmbGnd'), L.gnd);
       gl.uniform3fv(P.u('uFogCol'), L.fog); gl.uniform3fv(P.u('uCam'), this.eye); gl.uniform3fv(P.u('uSkyRef'), mix3(L.hor, L.zen, 0.35));
-      gl.uniform1f(P.u('uFogDen'), fogDen); gl.uniform1f(P.u('uNight'), L.night); gl.uniform1f(P.u('uTime'), this.time);
+      gl.uniform3fv(P.u('uZen'), L.zen); gl.uniform3fv(P.u('uHor'), L.hor); gl.uniform1f(P.u('uCloud'), L.cloud); gl.uniform1f(P.u('uFogDen'), fogDen); gl.uniform1f(P.u('uNight'), L.night); gl.uniform1f(P.u('uTime'), this.time);
       gl.uniform1f(P.u('uShadowOn'), sOn ? L.shadow : 0); gl.uniform1f(P.u('uLit'), L.lit); gl.uniform1f(P.u('uSTex'), 1 / this.sRes);
       if (sOn) gl.uniformMatrix4fv(P.u('uSVP'), false, this.svp);
       gl.uniform1i(P.u('uShadow'), 0); this.fx.lightUniforms(P);
@@ -756,7 +750,7 @@ export class View3D {
     // 하늘
     common(this.pSky); gl.depthMask(false);
     gl.uniform3fv(this.pSky.u('uFwd'), this.fwd); gl.uniform3fv(this.pSky.u('uRight'), this.right); gl.uniform3fv(this.pSky.u('uUp'), this.up);
-    gl.uniform2fv(this.pSky.u('uTan'), this.tan); gl.uniform3fv(this.pSky.u('uZen'), L.zen); gl.uniform3fv(this.pSky.u('uHor'), L.hor);
+    gl.uniform2fv(this.pSky.u('uTan'), this.tan); gl.uniform3fv(this.pSky.u('uMoon'), L.moon);
     gl.bindVertexArray(this.vaoSky); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
     // 땅
     common(this.pGround);
@@ -771,18 +765,16 @@ export class View3D {
       if (!ch.vao || !this.visible(ch)) continue;
       gl.bindVertexArray(ch.vao); gl.drawElements(gl.TRIANGLES, ch.ni, gl.UNSIGNED_INT, 0); drawn++;
     }
+    if (this.land.hill) { gl.bindVertexArray(this.land.hill.vao); gl.drawElements(gl.TRIANGLES, this.land.hill.ni, gl.UNSIGNED_INT, 0); } // 맵 밖 산
     this.drawn = drawn;
     common(this.pInst); gl.uniform1f(this.pInst.u('uDepth'), 0);
     this.land.draw((q) => this.visible(q));
-    // 차
-    if (nCars) {
-      common(this.pCar); gl.bindVertexArray(this.vaoCar); gl.drawElementsInstanced(gl.TRIANGLES, this.carN, gl.UNSIGNED_SHORT, 0, nCars);
-      if (L.night > 0.05) {
-        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
-        gl.useProgram(this.pBeam.p); gl.uniformMatrix4fv(this.pBeam.u('uVP'), false, this.vp); gl.uniform1f(this.pBeam.u('uNight'), L.night);
-        gl.bindVertexArray(this.vaoBeam); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nCars);
-        gl.disable(gl.BLEND); gl.depthMask(true);
-      }
+    this.cars.draw();
+    if (nBeam) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+      gl.useProgram(this.pBeam.p); gl.uniformMatrix4fv(this.pBeam.u('uVP'), false, this.vp); gl.uniform1f(this.pBeam.u('uNight'), L.night);
+      gl.bindVertexArray(this.vaoBeam); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nBeam);
+      gl.disable(gl.BLEND); gl.depthMask(true);
     }
     this.fx.drawSolids(common); this.fx.draw(common); // 미사일·전투기 → 연기·불·폭발
     gl.bindVertexArray(null);
@@ -799,24 +791,21 @@ export class View3D {
     return l < 8 && r < 8 && b < 8 && t < 8 && n < 8;
   }
 
-  // 차: 2D 렌더러가 굴리는 차 목록을 그대로 3D 자리에 놓는다
+  // 차: 2D 와 같은 차 목록(traffic.js)과 출동한 소방차·구급차를 3D 자리에 놓는다. 돌려주는 값 = 전조등 수(밤에만)
   fillCars() {
-    const R = this.app.renderer, cars = R.cars, gl = this.gl;
-    const need = cars.length + R.emergency.units.length;
-    if (need > this.carCap) { this.carCap = need * 2; this.carData = new Float32Array(this.carCap * 11); gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); gl.bufferData(gl.ARRAY_BUFFER, this.carData, gl.DYNAMIC_DRAW); }
-    const d = this.carData;
+    const R = this.app.renderer, gl = this.gl, night = this.L.night, all = [...R.emergency.units, ...R.cars];
+    this.cars.begin();
+    if (all.length > this.beamCap) { this.beamCap = all.length * 2; this.beamData = new Float32Array(this.beamCap * 8); gl.bindBuffer(gl.ARRAY_BUFFER, this.beamBuf); gl.bufferData(gl.ARRAY_BUFFER, this.beamData, gl.DYNAMIC_DRAW); }
+    const d = this.beamData;
     let n = 0;
-    for (const c of [...R.emergency.units, ...cars]) {
-      if (c.path ? c.wait > 0 : c.j < 0) continue; // path 가 있으면 출동한 소방차·구급차
-      const T = CAR[c.type] || CAR.sedan, p = c.path ? R.emergency.pose(c) : R.carPose(c), hl = Math.hypot(p.hx, p.hy) || 1, o = n * 11;
-      let col = this.carCol && this.carCol.get(c);
-      if (!col) { const list = T.paint || PAINT; col = hsl3(c.em && !T.paint ? [0, 0, 92] : list[c.look % list.length]); (this.carCol ||= new WeakMap()).set(c, col); }
-      d[o] = p.x; d[o + 1] = p.y; d[o + 2] = p.hx / hl; d[o + 3] = p.hy / hl;
-      d[o + 4] = T.L; d[o + 5] = T.W; d[o + 6] = (T.h / ZS) * 1.15; d[o + 7] = 0;
-      d[o + 8] = col[0]; d[o + 9] = col[1]; d[o + 10] = col[2];
-      n++;
+    for (const c of all) {
+      if (c.path && c.wait > 0) continue; // path 가 있으면 출동한 소방차·구급차
+      const T = CAR[c.type], p = c.path ? R.emergency.pose(c) : R.carPose(c), hl = Math.hypot(p.hx, p.hy) || 1, hx = p.hx / hl, hz = p.hy / hl, y = ROAD_Y;
+      this.cars.put(c, p.x, y, p.y, hx, hz, c.path ? 1 : clamp(c.a, 0.01, 1), Math.max(night * 0.55, c.brake || c.phase === 'work' ? 1.5 : 0));
+      if (night > 0.05) { const o = n++ * 8; d[o] = p.x; d[o + 1] = p.y; d[o + 2] = hx; d[o + 3] = hz; d[o + 4] = T.L; d[o + 5] = T.W; d[o + 6] = y; d[o + 7] = 0; }
     }
-    if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 11); }
+    this.cars.end();
+    if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, this.beamBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 8); }
     return n;
   }
 }

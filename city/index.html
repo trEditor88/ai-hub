@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="ko" data-server="off">
+<!-- 원작: 현승 (그리도폴리스). 계정 서버 없이 올릴 때는 위 html 태그에 data-server="off" 를 적으면 서버에 묻지 않는다. -->
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>네모시</title>
+  <meta name="description" content="브라우저에서 바로 하는 도시 짓기 게임. 네모난 땅에 길을 깔고, 다 지은 도시는 3D로 돌려 보세요." />
+  <meta name="theme-color" content="#14202d" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏙️</text></svg>" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="네모시" />
+  <meta property="og:description" content="네모난 땅에 길을 깔고, 다 지은 도시는 3D로 돌려 보세요" />
+  <meta property="og:url" content="https://treditor88.github.io/ai-hub/city/" />
+  <meta property="og:image" content="https://treditor88.github.io/ai-hub/city/og.jpg" />
+  <meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />
+  <link rel="stylesheet" href="a/d2a6cba07c/fonts/fonts.css" />
+  <link rel="stylesheet" href="a/d2a6cba07c/style.css" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/auth.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/brand.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/cap3d.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/cities.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/config.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/device.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/disaster.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/emergency.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/fxgl.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/gfx.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/input.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/matmap.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/movers.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/movers_air.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/movers_art.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/mutiny.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/nation.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/objcache.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/render.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/roads_ultra.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/sim.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/snow.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/sprites.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/sprites_corp.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/sprites_facility.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/sprites_military.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/sprites_ultra.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/strikes.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/trains.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/ui.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/v3d_mesh.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/vehicles.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/view3d.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/weather.js" />
+  <link rel="modulepreload" href="a/d2a6cba07c/js/world.js" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div id="hud" class="hidden">
+    <header id="topbar">
+      <div class="brand">🏙️ <span id="cityName">네모시</span></div>
+      <div class="stats">
+        <div class="stat money" title="자금 / 월 수지">💰 <b id="money">₩0</b> <small id="moneyDelta"></small></div>
+        <div class="stat" title="인구">👥 <b id="pop">0</b></div>
+        <div class="stat" title="행복도">😊 <b id="happy">0%</b></div>
+        <div class="stat meter" id="mPower" title="전력 사용/공급 (MW)">⚡ <b>0/0</b><span class="bar"><span class="fill"></span></span></div>
+        <div class="stat meter" id="mWater" title="수도 사용/공급 (톤)">💧 <b>0/0</b><span class="bar"><span class="fill"></span></span></div>
+        <div class="stat" id="mJobs" title="실업자 수">💼 <span class="lbl">실업</span> <b>0</b></div>
+        <div class="rci" title="주거(R)·상업(C)·산업(I) 수요">
+          <div class="col"><div class="track"><div class="d r" id="d_r"></div></div><span>R</span></div>
+          <div class="col"><div class="track"><div class="d c" id="d_c"></div></div><span>C</span></div>
+          <div class="col"><div class="track"><div class="d i" id="d_i"></div></div><span>I</span></div>
+        </div>
+      </div>
+      <div class="stat date">📅 <b id="date"></b></div>
+      <button id="spdBtn" class="m-only" type="button" aria-label="속도">▶</button>
+      <div id="speed">
+        <button data-s="0" title="일시정지 (Space)">⏸</button>
+        <button data-s="1" title="보통">▶</button>
+        <button data-s="2" title="빠름">▶▶</button>
+        <button data-s="3" title="매우 빠름">▶▶▶</button>
+        <button data-s="4" class="x" title="약 50배속">×50</button>
+        <button data-s="5" class="x" title="약 200배속">×200</button>
+        <button data-s="6" class="x" title="약 500배속 (보통의 500배)">×500</button>
+      </div>
+      <div class="menu">
+        <button id="btnBudget" title="예산">📊</button>
+        <button id="btnNation" title="국가 · 국방 (N)">🎖️</button>
+        <button id="btnSave" title="저장">💾</button>
+        <button id="btnSound" title="소리">🔊</button>
+        <button id="btn3d" title="3D로 돌려 보기 (V)">🧊</button>
+        <button id="btnSettings" title="설정 (그래픽·기기·조작)">⚙️</button>
+        <button id="btnHelp" title="도움말">❓</button>
+        
+        <button id="btnMenu" title="메인 메뉴">🏠</button>
+      </div>
+    </header>
+
+    <div id="leftDock">
+      <div id="milestone" role="button" tabindex="0" title="눌러서 전체 마일스톤 보기">
+        <span id="msName">개척지</span>
+        <div class="msbar"><div id="msFill"></div></div>
+        <small id="msNext"></small>
+      </div>
+      <div id="problems" class="hidden" title="도시 문제 — 처리 시설이 모자라면 행복도·지가가 떨어집니다"></div>
+      <section id="crisis" class="hidden" aria-label="재난·반란 상황판"></section>
+      <section id="info" class="panel hidden">
+        <button class="close" aria-label="닫기">✕</button>
+        <h3 id="infoTitle"></h3>
+        <div id="infoLaunch" class="hidden"></div>
+        <table id="infoBody"></table>
+        <button id="infoUpgrade" class="primary hidden" type="button"></button>
+        <button id="infoBulldoze" class="danger hidden">🚜 철거</button>
+      </section>
+    </div>
+    <div id="advice" title="클릭해서 접기"><span class="adv-ic">💡</span><span id="adviceText"></span></div>
+    <div id="paused" class="hidden">일시정지</div>
+
+    <div id="rightDock">
+      <aside id="overlays"></aside>
+      <div id="legend" class="hidden"></div>
+      <div id="minimapWrap"><canvas id="minimap" width="320" height="160"></canvas></div>
+    </div>
+    <div id="fabs">
+      <button id="fabIn" type="button" aria-label="확대">＋</button>
+      <button id="fabOut" type="button" aria-label="축소">－</button>
+      <button id="fabMap" type="button" aria-label="미니맵">🗺️</button>
+    </div>
+
+    <div id="buildDock">
+      <div id="subbar" class="hidden">
+        <div class="subhead">
+          <b id="subTitle"></b>
+          <input id="toolSearch" type="search" placeholder="🔍 건물 검색" autocomplete="off" />
+          <button id="subClose" class="m-only" type="button" aria-label="닫기">✕</button>
+        </div>
+        <div id="toolGrid"></div>
+      </div>
+      <nav id="toolbar"></nav>
+    </div>
+
+    <div id="actionBar" class="hidden" role="group" aria-label="건설 확인">
+      <span id="actIcon"></span><span id="actText"></span>
+      <button id="actCancel" type="button" class="ghost">✕ 취소</button>
+      <button id="actOk" type="button" class="primary">✓ 확인</button>
+    </div>
+    <div id="toolChip" class="hidden"><span id="toolChipText"></span><button id="toolChipX" type="button" aria-label="도구 해제">✕</button></div>
+
+    <nav id="tabbar">
+      <button data-tab="build" type="button"><span>🛠️</span>건설</button>
+      <button data-tab="view" type="button"><span>🗺️</span>정보</button>
+      <button data-tab="budget" type="button"><span>📊</span>예산</button>
+      <button data-tab="nation" type="button"><span>🎖️</span>국가</button>
+      <button data-tab="more" type="button"><span>☰</span>메뉴</button>
+    </nav>
+    <div id="moreMenu" class="sheet hidden">
+      <button data-act="v3d" type="button">🧊 3D로 보기</button>
+      <button data-act="save" type="button">💾 저장</button>
+      <button data-act="sound" type="button">🔊 소리</button>
+      <button data-act="settings" type="button">⚙️ 설정</button>
+      <button data-act="help" type="button">❓ 도움말</button>
+      
+      <button data-act="menu" type="button">🏠 메인 메뉴</button>
+    </div>
+
+    <section id="budget" class="panel wide hidden">
+      <button class="close" aria-label="닫기">✕</button>
+      <h3>📊 예산 &amp; 세금</h3>
+      <div class="taxes">
+        <label><span>🏠 주거세</span><input type="range" id="tax_r" min="1" max="29" /><b id="taxv_r"></b></label>
+        <label><span>🏪 상업세</span><input type="range" id="tax_c" min="1" max="29" /><b id="taxv_c"></b></label>
+        <label><span>🏭 산업세</span><input type="range" id="tax_i" min="1" max="29" /><b id="taxv_i"></b></label>
+        <p class="hint">세율이 9%보다 높으면 수요와 행복도가 떨어집니다.</p>
+        <label><span>🚧 통행료</span><input type="range" id="tollRate" min="0" max="10" step="1" /><b id="tollRateV"></b></label>
+        <p class="hint" id="tollHint">톨게이트를 지나는 차량 1대당 요금. 비쌀수록 수입은 늘지만 운전자가 무료 우회로를 찾습니다.</p>
+      </div>
+      <div class="cols">
+        <div><h4>월 수입</h4><table id="budgetIncome"></table></div>
+        <div><h4>월 지출</h4><table id="budgetExpense"></table></div>
+      </div>
+      <p id="budgetNet"></p>
+    </section>
+
+    <section id="settings" class="panel wide hidden" aria-labelledby="setTitle">
+      <button class="close" aria-label="닫기">✕</button>
+      <h3 id="setTitle">⚙️ 설정</h3>
+      <h4>🖥️ 기기 <small id="devDetected" class="hint"></small></h4>
+      <div class="seg" id="devSeg" role="radiogroup" aria-label="기기 프로필">
+        <button type="button" data-dev="auto">자동</button>
+        <button type="button" data-dev="pc">🖥️ PC</button>
+        <button type="button" data-dev="chromebook">💻 크롬북</button>
+        <button type="button" data-dev="mobile">📱 모바일</button>
+      </div>
+      <p id="devDesc" class="hint"></p>
+      <h4>🎨 그래픽 품질</h4>
+      <div class="seg q7" id="qSeg" role="radiogroup" aria-label="그래픽 품질">
+        <button type="button" data-q="xultra">울트라</button>
+        <button type="button" data-q="pro">프로</button>
+        <button type="button" data-q="ultra">최상</button>
+        <button type="button" data-q="high">상</button>
+        <button type="button" data-q="medium">중</button>
+        <button type="button" data-q="low">하</button>
+        <button type="button" data-q="lowest">최하</button>
+      </div>
+      <p id="gfxDesc" class="hint"></p>
+      <label class="chk"><input type="checkbox" id="gfxDayNight" /> 낮·밤 순환 <small>(상 이상)</small></label>
+      <label class="chk"><input type="checkbox" id="gfxAuto" /> 자동 품질 조절 <small>(프레임이 낮으면 한 단계씩 낮춤)</small></label>
+      <div id="ultraOpts" class="hidden">
+        <div class="row"><label for="uWeather">날씨</label><select id="uWeather" data-opt="weather">
+          <option value="auto">자동으로 변함</option><option value="clear">맑음</option><option value="cloudy">흐림</option><option value="rain">약한 비</option><option value="storm">강한 비</option><option value="snow">약한 눈</option><option value="blizzard">강한 눈</option><option value="fog">안개</option></select></div>
+        <div class="row"><label for="uScale">화면 해상도</label><select id="uScale" data-opt="scale" data-num>
+          <option value="1">100%</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option></select></div>
+        <div class="row"><label for="uFps">프레임 제한</label><select id="uFps" data-opt="fps" data-num>
+          <option value="0">모니터 주사율</option><option value="60">60 FPS</option><option value="30">30 FPS</option></select></div>
+        <label class="chk"><input type="checkbox" data-opt="refl" /> 물과 젖은 길의 반사</label>
+        <label class="chk"><input type="checkbox" data-opt="clouds" /> 구름과 구름 그림자</label>
+        <label class="chk"><input type="checkbox" data-opt="bloom" /> 불빛 번짐</label>
+        <label class="chk"><input type="checkbox" data-opt="relief" /> 재질 입체감 <small>(요철·반들거림·틈새 그늘)</small></label>
+        <label class="chk"><input type="checkbox" data-opt="rim" /> 테두리 빛과 잎에 비치는 햇살</label>
+        <label class="chk"><input type="checkbox" data-opt="rays" /> 빛줄기가 보이는 안개</label>
+        <label class="chk"><input type="checkbox" data-opt="sway" /> 바람에 흔들리는 나무</label>
+        <label class="chk"><input type="checkbox" data-opt="dof" /> 화면 위아래 흐리게 <small>(미니어처 느낌)</small></label>
+        <button type="button" id="ultraReset">울트라 설정 초기화</button>
+      </div>
+      <p class="fps">현재 프레임 <b id="gfxFps">–</b> FPS <small>· 30 미만이면 한 단계 낮춰 보세요</small></p>
+      <h4>🖐️ 조작</h4>
+      <div class="row"><span>휠 · 두 손가락 스크롤</span>
+        <div class="seg sm" id="wheelSeg"><button type="button" data-wheel="zoom">확대/축소</button><button type="button" data-wheel="pan">화면 이동</button></div></div>
+      <label class="chk"><input type="checkbox" id="optConfirm" /> 터치로 지을 때 ✓ 확인 받기 <small>(오터치 방지)</small></label>
+      <label class="chk"><input type="checkbox" id="optHaptics" /> 진동 피드백 <small>(모바일)</small></label>
+      <label class="chk"><input type="checkbox" id="optEdge" /> 화면 가장자리로 이동 <small>(PC 마우스)</small></label>
+      <h4>🔠 화면 크기</h4>
+      <div class="seg sm" id="uiSeg"><button type="button" data-ui="small">작게</button><button type="button" data-ui="normal">보통</button><button type="button" data-ui="large">크게</button></div>
+      <h4>🗺️ 맵 크기</h4>
+      <p class="hint" id="mapSizeV">—</p>
+      <div class="btns"><button type="button" id="btnExpand" class="primary">맵 늘리기</button></div>
+    </section>
+
+    <section id="nation" class="panel wide xl hidden" aria-labelledby="natTitle">
+      <button class="close" aria-label="닫기">✕</button>
+      <h3 id="natTitle">🎖️ 국가</h3>
+      <div id="natHead"></div>
+      <div class="tabs" id="natTabs" role="tablist">
+        <button type="button" data-nt="overview">개요</button>
+        <button type="button" data-nt="arsenal">무기·레벨</button>
+        <button type="button" data-nt="forces">편제</button>
+        <button type="button" data-nt="policy">정책</button>
+      </div>
+      <div id="natBody"></div>
+    </section>
+
+    <section id="milestones" class="panel wide hidden" aria-labelledby="msTitle">
+      <button class="close" aria-label="닫기">✕</button>
+      <h3 id="msTitle">🏆 마일스톤</h3>
+      <p class="hint">인구가 목표에 닿으면 보상금을 받고 새 시설이 해금됩니다.</p>
+      <div id="msList"></div>
+    </section>
+
+    <section id="help" class="panel wide hidden">
+      <button class="close" aria-label="닫기">✕</button>
+      <h3>❓ 플레이 가이드</h3>
+      <ol class="guide">
+        <li><b>도로</b> — 왼쪽 고속도로 끝에서 도로를 드래그로 이어 깔아요. 외부와 연결된 도로 주변만 개발됩니다.</li>
+        <li><b>구역</b> — 도로에서 3칸 이내에 주거(R)·상업(C)·산업(I) 구역을 드래그로 지정해요.</li>
+        <li><b>전력 &amp; 수도</b> — 발전소와 급수 시설을 도로·건물로 이어진 곳에 지으면 네트워크로 공급돼요.</li>
+        <li><b>수요 균형</b> — 상단 R·C·I 막대를 보고 부족한 구역을 늘리세요. 주민은 일자리가, 상점은 손님이 필요해요.</li>
+        <li><b>서비스</b> — 경찰·소방·병원·학교와 공원은 지가를 올려 건물이 최대 Lv.3까지 성장하게 해요.</li>
+        <li><b>도시 문제</b> — 인구가 늘면 쓰레기·하수·묘지·범죄자 문제가 생겨요. 소각장·하수처리장·공공묘지·감옥(교도소)을 지어야 해결되고, 방치하면 행복도와 지가가 떨어집니다. 이런 시설은 주변 지가를 낮추니 주거지에서 떨어뜨려 지으세요.</li>
+        <li><b>국가</b> — 🏛️ 국가 탭에서 대통령실·국회·국방부 같은 국가 기관을 짓고, 🎖️ 국가 창에서 무기를 사고 레벨을 올려 편대·대대·비행단으로 편성하세요. 인구 6,000명부터는 국가 안보가 필요합니다.</li>
+        <li><b>미사일·재난·반란</b> — 미사일 기지를 누르고 🚀 발사로 조준해 쏠 수 있어요. 종류마다 폭발 범위가 다르고 ☢️ 핵미사일은 35×35칸에 피해를 줍니다. 건물이 맞으면 가까운 병원·소방서가 포화되고, 20%(핵은 45%) 확률로 군사 반란이 일어납니다. 군 기지가 있으면 평소에도 달마다 2% 확률로 반란이 납니다. 진압군·해리어 공습·협상으로 막으세요. 물가의 빈 땅에 쏘면 물이 넓어지고, 가까운 물끼리 이어지기도 해요.</li>
+        <li><b>군사 대반란</b> — 달마다 0.1%, 미사일 재난 때 8% 확률로 일어나는 20배 규모의 반란이에요(일반 반란과 동시에 일어나지 않아요). 시간이 멈추면 상황판에서 전차·보병·대공을 골라 직접 배치하고 [작전 개시]를 누르세요. 반란군 전투기는 대공 진지가 격추할 수 있고, 아군 전투기 출격은 8번입니다. 방어는 엄폐 효과가 있고, 총공격은 전 부대가 달려듭니다.</li>
+        <li><b>교통</b> — 도로는 골목길(1차선)·도로(2)·대로(4)·간선도로(6)·고속도로(8) 5종이에요. 운전자는 막히는 길을 피해 빈 우회로로 나뉘어 다니니, 평행한 길을 하나 더 내면 정체가 풀립니다. 고속도로가 맵 가장자리에 닿으면 새 외부 연결이 되고, 고속도로 위에 🚧 톨게이트를 지으면 통행료를 걷어요.</li>
+        <li><b>철도·공항</b> — 기차역을 선로에 붙이고 다른 역이나 맵 가장자리 선로와 이으면 역 주변 출퇴근 차량이 줄어요(대중교통 정보 보기). 공항은 관광객으로 상업 수요를 늘립니다.</li>
+      </ol>
+      <table class="keys pc-only">
+        <tr><td>좌클릭 드래그</td><td>도구 사용 (도구 없으면 화면 이동/정보)</td></tr>
+        <tr><td>우클릭 드래그 · WASD</td><td>화면 이동</td></tr>
+        <tr><td>마우스 휠 · Q/E</td><td>확대 / 축소 (터치패드: 두 손가락 스크롤 이동, 핀치 확대)</td></tr>
+        <tr><td>1~9 · 0 · - · = · B</td><td>도구 그룹 · 공원 · 국가 · 국방 · 철거</td></tr>
+        <tr><td>F · N</td><td>건물 검색 · 국가 창</td></tr>
+        <tr><td>Space · Esc</td><td>일시정지 · 도구 해제</td></tr>
+      </table>
+      <table class="keys touch-only">
+        <tr><td>한 손가락</td><td>도구 없음: 화면 이동 / 탭: 정보 · 도구: 그리기</td></tr>
+        <tr><td>두 손가락</td><td>이동 + 핀치 확대·축소</td></tr>
+        <tr><td>✓ 확인</td><td>그린 뒤 확인 막대에서 확정 (설정에서 끌 수 있음)</td></tr>
+      </table>
+    </section>
+
+    <div id="tip" class="hidden"></div>
+    <div id="v3dBar" class="hidden" role="group" aria-label="3D 보기">
+      <button id="v3dBack" type="button" class="primary">↩ 2D로 돌아가기</button>
+      <button id="v3dAuto" type="button" title="천천히 한 바퀴">🔄 자동 회전</button>
+      <span class="sep"></span>
+      <button data-tod="" type="button" class="on" title="시간이 흐르는 대로">⏱ 흐름</button>
+      <button data-tod="0.3" type="button">☀️ 낮</button>
+      <button data-tod="0.69" type="button">🌇 노을</button>
+      <button data-tod="0.84" type="button">🌙 밤</button>
+      <small id="v3dHint">끌기 = 이동 · 오른쪽 끌기 = 회전 · 휠 = 확대</small>
+    </div>
+    <div id="toasts"></div>
+  </div>
+
+  <div id="start">
+    <div class="card">
+      <div class="logo">🏙️</div>
+      <h1>네모시</h1>
+      <p class="sub">네모난 땅에 길을 깔고, 다 지은 도시는 3D로 돌려 보세요</p>
+      
+      <section class="city-sec" aria-labelledby="cityListTitle">
+        <div class="city-head"><b id="cityListTitle">🏙️ 내 도시</b><small id="cityCount"></small></div>
+        <ul id="cityList" class="city-list"></ul>
+      </section>
+      <details id="newCity" class="new-city">
+        <summary>➕ 새 도시 만들기</summary>
+        <label>도시 이름 <input id="cityInput" maxlength="16" placeholder="네모시" /></label>
+        <label>지형 시드 <small>(비우면 무작위)</small> <input id="seedInput" maxlength="20" placeholder="예: seoul" /></label>
+        <div class="btns"><button id="btnNew" class="primary">새 도시 시작</button></div>
+      </details>
+      <ul class="features">
+        <li>🛣️ 도로 · 구역 · 자동 성장</li>
+        <li>⚡ 전력 · 수도 네트워크</li>
+        <li>🚗 교통 시뮬레이션</li>
+        <li>🏛️ 공공 서비스 · 지가 · 오염</li>
+        <li>🎖️ 국가 기관 · 국방 · 편제</li>
+        <li>🖥️ PC · 💻 크롬북 · 📱 모바일 최적화</li>
+      </ul>
+    </div>
+  </div>
+
+  
+
+  <script type="module" src="a/d2a6cba07c/js/main.js"></script>
+</body>
+</html>

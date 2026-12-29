@@ -1,0 +1,187 @@
+// 미사일 피해 · 재난(병원·소방 포화) · 물가 확장. 화면과 무관한 규칙만 둔다 (연출은 strikes.js, 군사 반란은 mutiny.js)
+import { W, H, TERRAIN } from './config.js';
+import { DIRS } from './world.js';
+
+// 미사일 종류. burn: 피해 반경(칸, square 면 정사각형의 반 폭. 길·선로·빈 구역도 이 범위에서 사라진다) · kill: 반드시 무너지는 반경 · half: 구역 건물이 반쯤 무너지는 반경
+// crater: 물가에서 파이는 반경 · link: 물길을 내는 거리 · mutiny: 건물을 맞혔을 때 반란 확률
+export const MISSILES = {
+  cruise: { name: '순항 미사일', icon: '🚀', cost: 5000, minRange: 4, kill: 0.9, half: 1.5, burn: 2.2, crater: 1.6, link: 3.5,  mutiny: 0.2, boom: 0.65, dmg: 110, range: '반경 2칸' },
+  srbm: { name: '탄도 미사일', icon: '🚀', cost: 8000, minRange: 5, kill: 1.35, half: 2.3, burn: 3.4, crater: 2.35, link: 5,  mutiny: 0.2, boom: 1, dmg: 170, range: '반경 3칸' },
+  hyper: { name: '극초음속 미사일', icon: '☄️', cost: 20000, minRange: 7, kill: 2.3, half: 3.6, burn: 5.4, crater: 3.3, link: 7,  mutiny: 0.2, boom: 1.5, dmg: 260, range: '반경 5칸' },
+  nuke: { name: '핵미사일', icon: '☢️', cost: 150000, minRange: 20, kill: 8, half: 13, burn: 17, square: true, crater: 6.5, link: 12,  mutiny: 0.45, boom: 4, nuke: true, dmg: 600, range: '35×35칸' },
+};
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+// 건물에서 (cx,cy)까지의 거리: 가장 가까운 칸의 중심 기준
+function distTo(b, cx, cy) {
+  const dx = Math.max(b.x + 0.5 - cx, 0, cx - (b.x + b.w - 0.5)), dy = Math.max(b.y + 0.5 - cy, 0, cy - (b.y + b.h - 0.5));
+  return Math.hypot(dx, dy);
+}
+// square: 원이 아니라 (2r+1)×(2r+1) 칸에 걸치는 건물 전부
+export function buildingsNear(w, x, y, r, square = false) {
+  const seen = new Set(), out = [], cx = x + 0.5, cy = y + 0.5, R = Math.ceil(r);
+  for (let ty = y - R; ty <= y + R; ty++) for (let tx = x - R; tx <= x + R; tx++) {
+    if (!w.inb(tx, ty)) continue;
+    const b = w.bld[w.idx(tx, ty)];
+    if (!b || seen.has(b)) continue;
+    seen.add(b);
+    const d = distTo(b, cx, cy);
+    if (square || d <= r) out.push({ b, d });
+  }
+  return out;
+}
+
+// 발사할 수 있는가: { ok, msg, hit } (hit = 피해 범위 안의 건물 수)
+export function checkStrike(game, base, x, y, T) {
+  const w = game.world;
+  if (!w.buildings.includes(base)) return { ok: false, msg: '미사일 기지가 없습니다' };
+  if (base.burning) return { ok: false, msg: '기지에 불이 나 발사할 수 없습니다' };
+  if (!base.powered) return { ok: false, msg: '기지에 전력이 없어 발사할 수 없습니다' };
+  if (!w.inb(x, y)) return { ok: false, msg: '맵 밖입니다' };
+  if (distTo(base, x + 0.5, y + 0.5) < T.minRange) return { ok: false, msg: `기지와 너무 가깝습니다 (${T.minRange}칸 이상)` };
+  if (game.state.money < T.cost) return { ok: false, msg: '자금이 부족합니다' };
+  return { ok: true, hit: buildingsNear(w, x, y, T.burn, T.square).length };
+}
+
+// ───────── 명중 ─────────
+// 결과: { hit, killed, burned, hurt, flooded, joined }
+export function missileImpact(game, x, y, T, rnd = Math.random) {
+  const w = game.world, near = buildingsNear(w, x, y, T.burn, T.square), out = { hit: near.length, killed: 0, burned: 0, hurt: 0, flooded: 0, joined: false };
+  const at = { x, y };
+  for (const { b, d } of near) {
+    out.hurt += 6 + (b.pop || 0) * (d < T.kill ? 0.6 : 0.25) + (b.jobs || 0) * (d < T.kill ? 0.4 : 0.12);
+    // 한가운데는 무너지고, 바깥은 불이 붙는다. 큰 시설은 가장자리를 맞으면 버틴다
+    if (d < T.kill || (!b.def && d < T.half && rnd() < 0.5)) { w.clearZone(b); w.removeBuilding(b); out.killed++; }
+    else {
+      b.struck = 1; // 나중에 불타 무너지거나 버려져 사라져도 다시 지어지지 않게 한다
+      if (!b.burning && !b.abandoned) { b.burning = 1; out.burned++; }
+    }
+  }
+  out.hurt = Math.round(out.hurt);
+  // 피해 범위의 길과 선로는 끊기고(외부 진입로 제외), 빈 구역은 해제되고, 주변 나무는 쓰러진다
+  const fell = T.nuke ? T.burn : T.burn * 0.8, F = Math.ceil(T.burn);
+  out.roads = 0;
+  for (let ty = y - F; ty <= y + F; ty++) for (let tx = x - F; tx <= x + F; tx++) {
+    if (!w.inb(tx, ty)) continue;
+    const i = w.idx(tx, ty), d = Math.hypot(tx - x, ty - y);
+    if (T.square ? Math.max(Math.abs(tx - x), Math.abs(ty - y)) <= T.burn : d <= T.burn) {
+      if (w.road[i] && !w.isFixed(i)) { w.road[i] = 0; out.roads++; }
+      w.rail[i] = 0;
+      if (!w.bld[i]) w.zone[i] = 0;
+    }
+    if (T.nuke ? d < 11 || rnd() < 0.7 : d < fell) w.tree[i] = 0;
+  }
+  // 물가가 넓어지는 것은 구덩이 자리가 빈 땅일 때. 핵은 범위가 넓어 구덩이 둘레만 본다
+  if (!near.some((q) => q.d <= (T.nuke ? T.crater + 1 : T.burn))) Object.assign(out, flood(w, x, y, rnd, T));
+  w.version++; w.structVersion++;
+  if (near.length) {
+    overload(game, x, y, out.hurt, out.burned + out.killed);
+    game.notify(`${T.nuke ? '☢️ 핵폭발! 35×35칸 피해 —' : `💥 ${T.name} 명중!`} 건물 ${out.killed}채 파괴 · ${out.burned}채 화재 · 부상자 ${out.hurt.toLocaleString()}명`, 'bad', at);
+    game.notify('🚨 재난 사태! 가까운 병원과 소방서가 포화 상태입니다', 'bad', at);
+  }
+  if (out.flooded) game.notify(`🌊 물가가 ${out.flooded}칸 넓어졌습니다${out.joined ? ' — 떨어져 있던 물이 하나로 이어졌습니다!' : ''}`, 'info', at);
+  else if (!near.length) game.notify(out.roads ? `💥 도로 ${out.roads}칸이 파괴되었습니다` : '💥 빈 땅에 명중했습니다', 'info', at);
+  return out;
+}
+
+// ───────── 물가 확장 ─────────
+const free = (w, i) => !w.bld[i] && !w.road[i] && !w.rail[i];
+// 물 칸을 이어진 덩어리로 나눈다 (다리 밑도 물로 이어진다)
+function waterBodies(w) {
+  const id = new Int32Array(w.N).fill(-1), q = [];
+  let n = 0;
+  for (let s = 0; s < w.N; s++) {
+    if (w.terrain[s] !== TERRAIN.WATER || id[s] >= 0) continue;
+    q.length = 0; q.push(s); id[s] = n;
+    for (let h = 0; h < q.length; h++) {
+      const x = q[h] % W, y = (q[h] / W) | 0;
+      for (const [dx, dy] of DIRS) {
+        if (!w.inb(x + dx, y + dy)) continue;
+        const j = w.idx(x + dx, y + dy);
+        if (w.terrain[j] === TERRAIN.WATER && id[j] < 0) { id[j] = n; q.push(j); }
+      }
+    }
+    n++;
+  }
+  return id;
+}
+// 폭심에 구덩이를 파고, 둘레의 물마다 물길을 낸다. 물이 가까이 없으면 아무 일도 없다
+function flood(w, x, y, rnd, T) {
+  const id = waterBodies(w), nearest = new Map(), R = T.link, L = Math.ceil(R), C = Math.ceil(T.crater + 0.3);
+  for (let ty = y - L; ty <= y + L; ty++) for (let tx = x - L; tx <= x + L; tx++) {
+    if (!w.inb(tx, ty)) continue;
+    const c = id[w.idx(tx, ty)], d = Math.hypot(tx - x, ty - y);
+    if (c >= 0 && d <= R && (!nearest.has(c) || nearest.get(c).d > d)) nearest.set(c, { x: tx, y: ty, d });
+  }
+  // 첫 물은 충분히 가까워야(구덩이 가장자리에서 한두 칸) 물이 흘러든다
+  if (![...nearest.values()].some((q) => q.d <= T.crater + 1.5)) return { flooded: 0, joined: false };
+  const dug = [];
+  const dig = (tx, ty) => {
+    if (!w.inb(tx, ty)) return;
+    const i = w.idx(tx, ty);
+    if (w.terrain[i] === TERRAIN.WATER || !free(w, i)) return;
+    w.terrain[i] = TERRAIN.WATER; w.tree[i] = 0; w.zone[i] = 0; dug.push(i);
+  };
+  for (let ty = y - C; ty <= y + C; ty++) for (let tx = x - C; tx <= x + C; tx++) if (Math.hypot(tx - x, ty - y) < T.crater - 0.35 + rnd() * 0.6) dig(tx, ty);
+  for (const q of nearest.values()) for (const [px, py] of w.roadPath(x, y, q.x, q.y)) {
+    dig(px, py);
+    if (rnd() < 0.5) dig(px + (rnd() < 0.5 ? 1 : -1), py);
+    if (rnd() < 0.5) dig(px, py + (rnd() < 0.5 ? 1 : -1));
+  }
+  if (!dug.length) return { flooded: 0, joined: false };
+  // 새 물가에 모래톱
+  for (const i of dug) for (const [dx, dy] of DIRS) {
+    const tx = (i % W) + dx, ty = ((i / W) | 0) + dy;
+    if (!w.inb(tx, ty)) continue;
+    const j = w.idx(tx, ty);
+    if (w.terrain[j] === TERRAIN.GRASS && free(w, j) && !w.zone[j]) { w.terrain[j] = TERRAIN.SAND; w.tree[j] = 0; }
+  }
+  w.computeWaterProx();
+  w.terrVersion = (w.terrVersion || 0) + 1;
+  // 원래 떨어져 있던 물 둘이 실제로 한 덩어리가 되었는가 (도로가 가로막으면 이어지지 않는다)
+  const now = waterBodies(w), seen = new Set();
+  let joined = false;
+  for (const q of nearest.values()) { const c = now[w.idx(q.x, q.y)]; if (seen.has(c)) joined = true; seen.add(c); }
+  return { flooded: dug.length, joined };
+}
+
+// ───────── 병원·소방 포화 ─────────
+// state.crisis = { load: { 건물 id: 부하(1 = 정원) }, shock: 행복도 충격 }
+const KINDS = ['health', 'fire'];
+export function overload(game, x, y, hurt, fires) {
+  const c = game.state.crisis || (game.state.crisis = { load: {}, shock: 0 });
+  for (const kind of KINDS) {
+    // 가장 가까운 네 곳이 환자와 출동을 나눠 맡는다
+    const near = game.world.buildings.filter((b) => b.def && b.def.cover === kind)
+      .map((b) => ({ b, d: distTo(b, x, y) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    if (!near.length) { c.shock += 5; continue; }
+    const cap = near.reduce((s, q) => s + q.b.def.radius * (kind === 'health' ? 6 : 0.35), 0), need = kind === 'health' ? hurt : fires;
+    const base = clamp(need / cap, 1.35, 3);
+    near.forEach(({ b }, k) => { c.load[b.id] = Math.min(4, (c.load[b.id] || 0) + base * (1 - k * 0.06)); });
+  }
+  c.shock = Math.min(25, c.shock + 6 + Math.min(8, hurt / 100));
+}
+export const loadOf = (game, b) => (game.state.crisis && game.state.crisis.load[b.id]) || 0;
+// 포화된 시설은 정원만큼만 돌본다 → 그만큼 범위 효과가 줄어 다른 불도 끄기 어려워진다
+export function crisisFactor(game, b) {
+  const l = loadOf(game, b);
+  return l > 1 ? Math.round(100 / l) / 100 : 1;
+}
+// 종류별 평균 부하 (화면 표시용)
+export function crisisLoads(game) {
+  const c = game.state.crisis, out = { health: 0, fire: 0 };
+  if (!c) return out;
+  const n = { health: 0, fire: 0 };
+  for (const b of game.facilities()) { const l = c.load[b.id]; if (l && b.def.cover in out) { out[b.def.cover] += l; n[b.def.cover]++; } }
+  for (const k in out) if (n[k]) out[k] /= n[k];
+  return out;
+}
+export function crisisTick(game) {
+  const c = game.state.crisis;
+  if (!c) return;
+  const was = Object.values(c.load).some((l) => l > 1), alive = new Set(game.facilities().map((b) => String(b.id)));
+  for (const id in c.load) { c.load[id] -= 0.03; if (c.load[id] <= 0 || !alive.has(id)) delete c.load[id]; }
+  c.shock = Math.max(0, c.shock - 0.2);
+  if (was && !Object.values(c.load).some((l) => l > 1)) game.notify('🏥 병원과 소방서의 포화 상태가 풀렸습니다', 'good');
+  if (!c.shock && !Object.keys(c.load).length) game.state.crisis = null;
+}

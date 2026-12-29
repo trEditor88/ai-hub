@@ -109,6 +109,7 @@ const app = {
       this.attach(game);
       if (data.cam) Object.assign(this.renderer.cam, data.cam);
       else this.renderer.centerOn(16, game.world.highwayY);
+      this.kept = this.mark();
       return true;
     } catch (e) {
       console.error('load failed', e);
@@ -158,8 +159,23 @@ const app = {
     this.ui.toast(`🗺️ 맵이 ${nx}×${nx}로 넓어졌습니다`, 'good');
   },
 
+  // 마지막으로 저장하거나 연 뒤에 도시가 바뀌었을 때만 저장한다 (탭을 가리거나 닫을 때, 멈춰 놓고 짓는 동안).
+  // 바뀐 것이 없으면 쓰지 않는다 → 같은 도시를 열어 둔 묵은 탭이 새 저장을 덮지 않는다
+  keep() {
+    this.keepT = 0;
+    if (!this.game || !this.cityKey) return;
+    if (this.mark() !== this.kept) this.save();
+  },
+  // 도시 내용의 지문 (카메라는 빼고)
+  mark() {
+    const t = JSON.stringify(this.game.serialize()); let h = 5381;
+    for (let i = 0; i < t.length; i++) h = (Math.imul(h, 33) ^ t.charCodeAt(i)) | 0;
+    return `${this.cityKey}|${t.length}|${h}`;
+  },
+
   save() {
     if (!this.game || !this.cityKey) return;
+    this.keepT = 0; this.saveT = performance.now(); this.kept = this.mark();
     const st = this.game.state;
     const ok = Cities.write(this.cityKey, this.snapshot(), { city: st.cityName, pop: (this.game.stats && this.game.stats.pop) || 0, day: st.day, map: this.game.world.W });
     if (!ok && !this.warnedQuota) {
@@ -420,7 +436,7 @@ const app = {
       if (n) {
         if (g.alarm) { g.alarm = false; this.slowForMutiny(); }
         this.drainEvents();
-        if (g.autosave) { g.autosave = false; this.save(); this.auth.autoCloudSave(); }
+        if (g.autosave && !(performance.now() - this.saveT < 8000)) { g.autosave = false; this.save(); this.auth.autoCloudSave(); }
         this.ui.update();
       }
     }
@@ -428,6 +444,7 @@ const app = {
       // 빠른 배속에서도 지휘할 틈이 있도록 전투는 최대 4배까지만 빨라진다
       if (stepMutiny(g, dt * [0, 1, 2, 3, 4, 4, 4][this.speed], this.renderer.strikes)) { g.recomputeAll(); this.drainEvents(); this.ui.update(true); }
     }
+    if ((this.keepT = (this.keepT || 0) + dt) > 60 && $('start').classList.contains('hidden')) this.keep(); // 멈춰 놓고 짓는 동안에도 1분마다
     const in3d = this.v3d && this.v3d.on;
     if (in3d) this.v3d.frame(dt, this.speed);
     else { this.input.update(dt); this.renderer.render(dt, this.speed); }
@@ -516,6 +533,8 @@ $('btnNew').onclick = () => {
   const seed = seedTxt ? [...seedTxt].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7) : (Math.random() * 1e9) | 0;
   app.newGame(name, seed);
 };
-window.addEventListener('beforeunload', () => app.save());
+// 폰은 beforeunload 가 안 올 때가 많다 → 화면이 가려지는 순간에도 저장한다
+for (const ev of ['beforeunload', 'pagehide']) window.addEventListener(ev, () => app.keep());
+document.addEventListener('visibilitychange', () => { if (document.hidden) app.keep(); });
 // 다른 탭에서 도시를 만들거나 지우면 시작 화면 목록을 다시 그린다
 window.addEventListener('storage', (e) => { if (e.key === 'gridopolis-cities-v1' && !$('start').classList.contains('hidden')) { Cities.reload(); app.renderCityList(); } });

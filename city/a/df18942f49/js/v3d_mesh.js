@@ -259,15 +259,16 @@ function turned(b, key, make) {
 const treeProto = (x, y) => { const v = treeHash(x, y); return protoOf(`t:${v}`, () => treeSprite(v)); };
 
 // 건물의 현재 모습을 한 수로 (바뀌면 그 청크를 다시 만든다)
-const lookOf = (b) => (b.level | 0) * 8 + (b.abandoned ? 4 : 0) + (b.powered ? 2 : 0) + (b.burning ? 1 : 0) + (b.face | 0) * 64 + (b.site | 0) * 256;
+const lookOf = (b) => (b.level | 0) * 8 + (b.abandoned ? 4 : 0) + (b.powered ? 2 : 0) + (b.burning ? 1 : 0) + (b.face | 0) * 64;
 
-// 청크별 서명: 건물 구성과 나무가 그대로면 같은 수
+// 청크별 서명: 건물 구성과 나무가 그대로면 같은 수. 공사 단계는 따로 센다(site) → 겉모습만 바뀐 청크는 모아서 천천히 다시 만든다 (view3d.js syncChunks)
 export function chunkSigs(world) {
-  const nx = Math.ceil(W / CHUNK), ny = Math.ceil(H / CHUNK), sig = new Int32Array(nx * ny), list = Array.from({ length: nx * ny }, () => []);
+  const nx = Math.ceil(W / CHUNK), ny = Math.ceil(H / CHUNK), sig = new Int32Array(nx * ny), site = new Int32Array(nx * ny), list = Array.from({ length: nx * ny }, () => []);
   for (const b of world.buildings) {
     const k = ((b.y / CHUNK) | 0) * nx + ((b.x / CHUNK) | 0);
     list[k].push(b);
     sig[k] = (Math.imul(sig[k] ^ (b.id * 31 + lookOf(b)), 16777619) + b.x * 131 + b.y) | 0;
+    if (b.site) site[k] = (Math.imul(site[k] ^ (b.id * 4 + b.site), 16777619) + 1) | 0;
   }
   for (const r of world.ruins) { // 잔해는 번호가 없으므로 모양과 자리로 구분한다
     const k = ((r.y / CHUNK) | 0) * nx + ((r.x / CHUNK) | 0);
@@ -276,7 +277,7 @@ export function chunkSigs(world) {
   }
   const tr = world.tree;
   for (let y = 0; y < H; y++) { const row = ((y / CHUNK) | 0) * nx; for (let x = 0; x < W; x++) if (tr[y * W + x]) { const k = row + ((x / CHUNK) | 0); sig[k] = (sig[k] + x * 7 + y * 13 + 1) | 0; } }
-  return { sig, list, nx, ny };
+  return { sig, site, list, nx, ny };
 }
 
 // 청크 하나의 꼭짓점·색인 버퍼를 만든다

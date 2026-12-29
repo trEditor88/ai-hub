@@ -46,7 +46,7 @@ function crosses(a1, b1, a2, b2) {
 }
 
 export class Traffic {
-  constructor(R) { this.R = R; this.list = []; this.t = 0; this.key = ''; this.tiles = []; this.cum = []; this.share = 0; this.ver = -1; this.f = { x: -99, y: -99, r: 0 }; }
+  constructor(R) { this.R = R; this.list = []; this.t = 0; this.gate = new Set(); this.key = ''; this.tiles = []; this.cum = []; this.share = 0; this.ver = -1; this.f = { x: -99, y: -99, r: 0 }; }
 
   // 교차로와 신호등 자리
   survey(w) {
@@ -88,7 +88,7 @@ export class Traffic {
     let lo = 0, hi = cum.length - 1;
     while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m + 1; else hi = m; }
     const i = tiles[lo];
-    if (!w.road[i] || this.cnt[i] >= 3) return; // 교차로 한가운데서 생기지 않는다
+    if (!w.road[i] || this.cnt[i] >= 3 || w.rail[i]) return; // 교차로나 건널목 한가운데서 생기지 않는다
     const truck = Math.random() < Math.min(0.28, 0.6 * w.freight[i] / (w.traffic[i] + 1));
     let type = pickVehicle(truck);
     if (w.road[i] === ROAD.ALLEY && TYPES[type].L > 0.21) type = truck ? 'box' : 'van'; // 골목에는 큰 차가 다니지 않는다
@@ -112,17 +112,18 @@ export class Traffic {
   // 다음 칸 고르기: 교통량이 많은 길로, 되도록 곧장. 막다른 길에서만 돌아 나온다. 맵 끝에 닿은 고속도로는 -1(맵 밖으로 나감)
   next(w, i, d) {
     const x = i % W, y = (i / W) | 0, stop = this.R.emergency.stop, hw = isHW(w.road[i]);
-    let sum = 0; const o = [];
+    let sum = 0, o = [], wrong = -1;
     for (let k = 0; k < 4; k++) {
       if (k === (d ^ 1)) continue;
       const [dx, dy] = DIRS[k]; if (!w.inb(x + dx, y + dy)) continue;
       const j = i + dx + dy * W;
       if (!w.road[j] || stop.has(j)) continue;
       let v = (Math.min(w.traffic[j], ROAD_TYPES[w.road[j]].cap * 1.5) + 4) * (k === d ? 1.7 : 1);
-      if (flow(w, j, k) < 0) v *= 0.004;                                                             // 넓은 길을 거꾸로 달리지 않는다
+      if (flow(w, j, k) < 0) { if (wrong < 0 || k === d) wrong = j; continue; }                       // 넓은 길을 거꾸로 달리지 않는다 (다른 길이 없을 때만)
       if (beside(w, i, j, k)) v *= flow(w, i, d) < 0 ? (right[d] === k ? 400 : 0.01) : k === d ? 1 : 0.03; // 옆 칸으로는 가로지를 때나, 잘못 들어섰을 때만
       o.push(j, v); sum += v;
     }
+    if (!o.length && wrong >= 0) return wrong;
     if (!o.length) { if (hw && (x === 0 || y === 0 || x === W - 1 || y === H - 1)) return -1; const [dx, dy] = DIRS[d ^ 1], b = i + dx + dy * W; return w.inb(x + dx, y + dy) && w.road[b] ? b : -1; }
     let r = Math.random() * sum;
     for (let n = 0; n < o.length; n += 2) if ((r -= o[n + 1]) <= 0) return o[n];
@@ -143,6 +144,7 @@ export class Traffic {
     if (L.length > want * 1.15 + 4) for (let n = Math.ceil((L.length - want) * 0.1); n > 0; n--) L[(Math.random() * L.length) | 0].life = 0;
     if (!on) { for (const c of L) if (c.a < 1 && c.life > 0) c.a = Math.min(1, c.a + dt * 3); return; }
     this.link();
+    R.trains.gates(this.gate);
     const { hot, stop } = R.emergency, F = this.f, far = F.r * 1.3 + 3;
     for (let n = L.length - 1; n >= 0; n--) if (!this.drive(L[n], n, dt, w, game, hot, stop, F, far)) { L[n] = L[L.length - 1]; L.pop(); this.link(); }
   }
@@ -188,6 +190,14 @@ export class Traffic {
     return true;
   }
 
+  // 건널목 건너편이 막혀 선로 위에 서게 되는가
+  jam(c) {
+    const L = this.list;
+    for (let n = this.head[c.j]; n >= 0; n = this.nx[n]) { const o = L[n]; if (o.i === c.j && o.in === c.out && o.v < 0.3 && Math.abs(o.ln - c.ln) < 0.1) return true; }
+    if (c.k >= 0) for (let n = this.head[c.k]; n >= 0; n = this.nx[n]) { const o = L[n]; if (o.i === c.k && o.prev === c.j && o.v < 0.3 && Math.abs(o.ln - c.ln) < 0.1 && o.t * o.len - o.L < c.L * 2 + 0.1) return true; }
+    return false;
+  }
+
   drive(c, id, dt, w, game, hot, stop, F, far) {
     if (!w.road[c.i] || (c.j >= 0 && !w.road[c.j])) return false;
     c.life -= dt;
@@ -205,8 +215,10 @@ export class Traffic {
     // 앞차
     let gap = 9, beside = false;
     for (let n = this.head[c.i]; n >= 0; n = this.nx[n]) {
-      const o = L[n]; if (n === id || o.i !== c.i || o.in !== c.in) continue;
-      const d = (o.t - c.t) * c.len, room = o.L + c.L;
+      const o = L[n]; if (n === id) continue;
+      if (o.i !== c.i) { if (o.i === c.j && o.prev === c.i && o.in === c.out && Math.abs(o.ln - c.ln) < 0.1) gap = Math.min(gap, toEnd + o.t * o.len - o.L - c.L); continue; } // 이번 장면에서 막 다음 칸으로 넘어간 앞차
+      if (o.in !== c.in) continue;
+      const d = o.t * o.len - c.t * c.len, room = o.L + c.L; // 들어온 변에서 잰 거리 (도는 차와 곧장 가는 차는 길이가 다르다)
       if (Math.abs(o.ln - c.ln) < 0.1) { if (d > 0 || (d === 0 && n < id)) gap = Math.min(gap, d - room); }
       else if (Math.abs(d) < room + 0.1 && (o.ln - c.ln) * (ln - c.ln) > 0) beside = true;
     }
@@ -219,6 +231,12 @@ export class Traffic {
       if (line < 0.25 + (c.v * c.v) / 5 && gap > line - 0.05 && this.clear(c, w)) this.enter(c, id);
       else gap = Math.min(gap, line);
     }
+    // 철도 건널목: 차단기가 내려가 있거나 건너편에 자리가 없으면 선로 앞에 선다. 이미 다 와서 못 멈추면 그대로 건넌다
+    if (c.j >= 0 && w.rail[c.j] && !w.rail[c.i]) {
+      const line = toEnd - c.L - 0.1;
+      if (line > -0.04 && line + 0.08 >= (c.v * c.v) / 7 && (this.gate.has(c.j) || this.jam(c))) gap = Math.min(gap, line);
+    }
+    if (c.k >= 0 && w.rail[c.k] && !w.rail[c.j] && this.gate.has(c.k)) gap = Math.min(gap, toEnd + 0.9 - c.L); // 빠른 차는 한 칸 앞에서부터 줄인다
     if (stop.size && c.j >= 0 && stop.has(c.j) && !stop.has(c.i)) gap = Math.min(gap, toEnd - c.L - 0.1);
 
     const cong = Math.max(game.congestion(c.i), c.j >= 0 ? game.congestion(c.j) : 0);

@@ -1497,6 +1497,7 @@ export class Renderer {
     // 오버레이
     if (this.overlay) this.drawTex(g, this.tex.ov, false);
     this.strikes.drawGround(g, v);
+    if (z > 0.35) this.drawBridgeSides(g, v, Lt);
     // 미리보기(지면)
     this.drawPreviewGround(g, v);
 
@@ -1635,6 +1636,24 @@ export class Renderer {
   }
 
   // 야간 조명 (가산 혼합): 가로등 불빛 웅덩이와 등, 전조등·후미등
+  // 물 위 도로: 앞쪽 두 변 아래로 상판 옆면과 교각, 물에 비친 그늘 (물을 다 그린 뒤, 건물보다 먼저)
+  drawBridgeSides(g, v, Lt) {
+    const w = this.world;
+    if (this._spanKey !== w.structVersion || this._spanWorld !== w) { // [x1,y1,x2,y2, 왼쪽 면인가, 교각이 있나]
+      this._spanKey = w.structVersion; this._spanWorld = w; const L = (this._spans = []);
+      for (let i = 0; i < w.N; i++) {
+        if (!w.road[i] || w.terrain[i] !== TERRAIN.WATER) continue; const x = i % W, y = (i / W) | 0, sx = (x - y) * HW, sy = (x + y) * HH, m = this.roadMask(x, y);
+        for (const [k, j, ax] of [[1, x + 1 < W ? i + 1 : -1, sx + HW], [4, y + 1 < H ? i + W : -1, sx - HW]]) if (!(m & k) && j >= 0 && w.terrain[j] === TERRAIN.WATER && !w.bld[j] && !w.rail[j]) L.push([ax, sy + HH, sx, sy + TH, k === 4, ((x + y) & 1) === 0]);
+      }
+    }
+    const see = this._spans.filter((q) => q[2] + HW > v.x0 && q[2] - HW < v.x1 && q[3] + 14 > v.y0 && q[1] < v.y1); if (!see.length) return;
+    const m = Lt.mul, c = (a, b, d, o = 1) => `rgba(${(a * m[0]) / 255 | 0},${(b * m[1]) / 255 | 0},${(d * m[2]) / 255 | 0},${o})`;
+    const run = (style, d0, d1, u0, u1, ok) => { g.fillStyle = style; g.beginPath(); for (const q of see) { if (!ok(q)) continue; const X = (u) => q[0] + (q[2] - q[0]) * u, Y = (u) => q[1] + (q[3] - q[1]) * u; g.moveTo(X(u0), Y(u0) + d0); g.lineTo(X(u1), Y(u1) + d0); g.lineTo(X(u1), Y(u1) + d1); g.lineTo(X(u0), Y(u0) + d1); g.closePath(); } g.fill(); };
+    run('rgba(6,22,40,0.3)', 5, 14, 0, 1, () => true);
+    run(c(222, 232, 238, 0.8), 11.5, 13.5, 0.3, 0.7, (q) => q[5]);
+    run(c(160, 161, 165), 5, 12.5, 0.36, 0.64, (q) => q[5] && q[4]); run(c(120, 122, 128), 5, 12.5, 0.36, 0.64, (q) => q[5] && !q[4]);
+    run(c(188, 190, 194), 0.5, 6, 0, 1, (q) => q[4]); run(c(146, 149, 155), 0.5, 6, 0, 1, (q) => !q[4]);
+  }
   drawLamp(g, T, x, y, n) {
     const [lx, ly] = iso(x + 0.5, y + 0.5), V = this.view;
     if (lx < V.x0 - 40 || lx > V.x1 + 40 || ly < V.y0 - 40 || ly > V.y1 + 60) return; // 화면 밖

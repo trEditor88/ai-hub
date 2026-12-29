@@ -8,6 +8,8 @@ import { W, H, isHW, TERRAIN } from './config.js';
 import { TYPES as CAR } from './vehicles.js';
 import { Cars3D } from './v3d_cars.js';
 import { Movers3D } from './v3d_movers.js';
+import { joins } from './traffic.js';
+import { Bridges } from './v3d_bridge.js';
 import { Street3D } from './v3d_street.js';
 import { Rain3D } from './v3d_rain.js';
 import { ZS } from './cap3d.js';
@@ -128,16 +130,16 @@ const DEPTH_FS = `#version 300 es
 precision mediump float; void main(){}`;
 
 const GROUND_VS = `#version 300 es
-layout(location=0) in vec2 aP; uniform mat4 uVP; out vec3 vW;
-void main(){ vW = vec3(aP.x, 0., aP.y); gl_Position = uVP * vec4(vW, 1.); }`;
-// 칸 정보(uMap, 1텍셀 = 1칸): r = 지형(2비트) | 대각선 도로 이웃(4비트)<<2, g = 도로 종류, b = 도로 이웃 4비트 | 선로 이웃 4비트<<4,
+layout(location=0) in vec3 aP; uniform mat4 uVP; out vec3 vW;
+void main(){ vW = aP.xzy; // z = 높이: 땅은 0, 다리 상판은 v3d_bridge.js 가 준다
+  gl_Position = uVP * vec4(vW, 1.); }`;
+// 칸 정보(uMap, 1텍셀 = 1칸): r = 지형(2비트) | 대각선 도로 이웃(4비트)<<2 | 갈림길 64, g = 도로 종류(3비트) | 넓은 길이면 세로 8 | (길 한가운데에서 이 칸까지 반 칸 단위 + 8)<<4, b = 도로 이웃 4비트 | 선로 이웃 4비트<<4,
 //   a = 구역(2비트) | 선로 4 | 건물 8 | 나무 16 | 시설 부지 32 | 무너진 자리 64
 // 부드러운 정보(uSoft, 1칸 = 2텍셀, 선형 보간): r = 지형 명암, g = 물(둥근 해안선), b = 건물 둘레 그늘, a = 수심
 const GROUND_FS = COMMON + `
-uniform sampler2D uMap, uSoft, uExt; uniform vec2 uSize; uniform float uExtM;
+uniform sampler2D uMap, uSoft, uExt; uniform vec2 uSize; uniform float uExtM, uDeck;
 in vec3 vW; out vec4 o;
 ivec4 tile(ivec2 t){ return ivec4(texelFetch(uMap, clamp(t, ivec2(0), ivec2(uSize) - 1), 0) * 255. + .5); }
-int bitCount4(int k){ return (k & 1) + ((k >> 1) & 1) + ((k >> 2) & 1) + ((k >> 3) & 1); }
 float band(float x, float c, float w){ return 1. - smoothstep(w, w + fwidth(x) * 1.2, abs(x - c)); }
 // 맵 밖의 들: 휘어진 조각보 논밭과 숲. px = 화면 한 점이 덮는 땅의 길이(칸) → 멀어지면 잔무늬를 지워 자글거리지 않게 한다
 vec3 country(vec2 p, vec3 grass, float wood, float px){
@@ -158,7 +160,7 @@ void main(){
   vec2 p = vW.xz; ivec2 ti = ivec2(floor(p)); float px = max(length(dFdx(p)), length(dFdy(p)));
   bool outX = p.x < 0. || p.x >= uSize.x, outY = p.y < 0. || p.y >= uSize.y, outside = outX || outY;
   ivec4 d = tile(ti);
-  int terr = d.r & 3, diag = d.r >> 2, road = d.g, rm = d.b & 15, lm = d.b >> 4, zone = d.a & 3;
+  int terr = d.r & 3, diag = (d.r >> 2) & 15, road = d.g & 7, wide = d.g >> 4, rm = d.b & 15, lm = d.b >> 4, zone = d.a & 3;
   bool rail = (d.a & 4) != 0, bld = (d.a & 8) != 0, wood = (d.a & 16) != 0, lot = (d.a & 32) != 0, ruin = (d.a & 64) != 0;
   float dOut = max(max(-p.x, p.x - uSize.x), max(-p.y, p.y - uSize.y)); // 맵 밖으로 나간 거리(칸)
   if (outside) { // 맵 밖: 고속도로와 선로만 바깥으로 이어진다
@@ -167,6 +169,8 @@ void main(){
     if (!(rail && (lm & ax) != 0)) rail = false;
     terr = 0; bld = false; zone = 0; lot = false; ruin = false; wood = false; rm = ax; lm = ax; diag = 0;
   }
+  bool span = terr == 1 && (road > 0 || rail); // 물 위의 길: 땅에서는 물로, 상판에서는 길로 칠한다
+  if (uDeck < .5 && span) { road = 0; rail = false; }
   vec2 q = fract(p) - .5;
   vec4 soft = texture(uSoft, p / uSize);
   float forest = 0.;
@@ -188,6 +192,7 @@ void main(){
   vec3 sand = vec3(.84, .76, .56) * (.92 + .16 * n2);
   float wet = soft.g;
   vec3 alb = mix(grass, sand, smoothstep(.16, .40, wet + (n2 - .5) * .12));
+  if (uDeck > .5) alb = vec3(.55, .54, .52) * (.9 + .2 * n3);
   if (lot) alb = mix(alb, vec3(.62, .61, .58), .85);
   else if (bld) alb = mix(alb, zone == 2 ? vec3(.60, .62, .64) : zone == 3 ? vec3(.56, .52, .45) : vec3(.46, .60, .30), zone == 1 ? .55 : .8);
   else if (zone > 0) { // 건물이 아직 없는 구역: 풀이 듬성듬성한 빈터. 필지 경계만 옅게
@@ -213,13 +218,19 @@ void main(){
     vec2 aq = abs(q);
     if (aq.x > .5 - sw && aq.y > .5 - sw) { int bit = (q.x > 0. ? 0 : 1) + (q.y > 0. ? 0 : 2); if ((diag & (1 << bit)) == 0) edge = 1.; }
     alb = asph;
-    bool axX = (rm == 3 || rm == 1 || rm == 2), axY = (rm == 12 || rm == 4 || rm == 8);
+    bool axX = (rm == 3 || rm == 1 || rm == 2), axY = (rm == 12 || rm == 4 || rm == 8), join = (d.r & 64) != 0;
+    if (wide > 0) { axX = !join && (d.g & 8) == 0; axY = !join && (d.g & 8) != 0; }
     vec3 yel = vec3(.93, .72, .16), wht = vec3(.9, .9, .88);
     if (axX || axY) {
-      float l = axX ? q.y : q.x, a = axX ? p.x : p.y, dash = step(fract(a * 2.), .55);
+      float l = axX ? q.y : q.x, a = axX ? p.x : p.y, dash = step(fract(a * 2.), .55), P = wide > 0 ? l + .5 + float(wide - 8) * .5 : l; // P = 길 한가운데에서 떨어진 거리
       // 바퀴 자국
-      alb *= 1. - .10 * (band(abs(l), .17, .035));
-      if (hw) {
+      if (wide == 0) alb *= 1. - .10 * (band(abs(l), .17, .035));
+      if (wide > 0) { // 나란히 깐 길: 한 폭으로 보고 한가운데에 중앙선, 칸마다 차로
+        float ln = road == 4 ? 1. : road == 5 ? 3. : hw ? 4. : 2., k = P * ln, nr = floor(k + .5);
+        alb *= 1. - .07 * (.5 - .5 * cos(k * 6.2832)) * (1. - smoothstep(.03, .14, px));
+        if (nr == 0.) alb = hw ? mix(alb, vec3(.62, .62, .6), band(P, 0., .035)) : road == 4 ? mix(alb, wht, band(P, 0., .006) * dash) : mix(alb, yel, band(abs(P), .018, .006));
+        else if (road != 4) alb = mix(alb, wht, band(k - nr, 0., .006 * ln) * dash);
+      } else if (hw) {
         alb = mix(alb, vec3(.62, .62, .6), band(l, 0., .028));
         alb = mix(alb, wht, band(abs(l), .43, .008) + (band(abs(l), .29, .006) + band(abs(l), .158, .006)) * dash);
       } else if (road == 5) {
@@ -232,13 +243,14 @@ void main(){
       // 이 칸 끝이 교차로에 닿으면 그 앞에 건널목과 정지선 (오른쪽 통행 → 들어오는 쪽 차로에만 정지선)
       if (!hw && road != 4 && !outside) {
         float s = axX ? q.x : q.y, sg = s > 0. ? 1. : -1.;
-        ivec4 nb = tile(ti + (axX ? ivec2(int(sg), 0) : ivec2(0, int(sg)))); int k = nb.b & 15;
-        if (nb.g > 0 && nb.g != 4 && nb.g != 3 && nb.g != 6 && bitCount4(k) >= 3) {
+        ivec4 nb = tile(ti + (axX ? ivec2(int(sg), 0) : ivec2(0, int(sg)))); int nr = nb.g & 7;
+        if (nr > 0 && nr != 4 && nr != 3 && nr != 6 && (nb.r & 64) != 0) {
+          float lm0 = .5 - sw - .015, in0 = step(l, (axX ? S : E) ? 1. : lm0) * step(-l, (axX ? N : Wd) ? 1. : lm0);
           float u = abs(s); vec3 bare = asph * (.88 + .2 * n3);
           alb = mix(alb, bare, smoothstep(.22, .225, u));
-          float zeb = step(.33, u) * step(u, .46) * step(fract(l * 11. + .25), .5) * step(abs(l), .5 - sw - .015);
-          float side = axX ? sg * l : -sg * l; // 들어오는 차로
-          alb = mix(alb, wht, max(zeb, step(.26, u) * step(u, .285) * step(.02, side) * step(side, .5 - sw - .015)) * .92);
+          float zeb = step(.33, u) * step(u, .46) * step(fract(l * 11. + .25), .5) * in0;
+          float side = axX ? sg * P : -sg * P; // 들어오는 차로
+          alb = mix(alb, wht, max(zeb, step(.26, u) * step(u, .285) * step(.02, side) * in0) * .92);
         }
       }
     } else if (cnt == 2 && road != 4) { // 꺾이는 길: 안쪽 모퉁이를 중심으로 도는 중앙선
@@ -262,7 +274,7 @@ void main(){
     alb = mix(alb, vec3(.30, .22, .16), band(l, 0., .15) * step(fract(a * 7.), .42) * (road == 0 ? 1. : 0.));
     alb = mix(alb, vec3(.72, .73, .76), band(abs(l), .085, .011));
   }
-  if (road == 0 && !(rail && terr == 1) && wet > .5) water = smoothstep(.5, .53, wet);
+  if (uDeck < .5 && road == 0 && wet > .5) water = smoothstep(.5, .53, wet);
 
   alb = lin(alb);
   vec3 V = normalize(uCam - vW), c;
@@ -298,12 +310,12 @@ void main(){
       ivec2 t = ivec2(b0) + ivec2(i, j);
       if (((t.x + t.y) & 1) != 0 || t.x < 0 || t.y < 0 || t.x >= int(uSize.x) || t.y >= int(uSize.y)) continue;
       ivec4 dd = tile(t);
-      if (dd.g == 0 || dd.g == 4) continue;
+      if ((dd.g & 7) == 0 || (dd.g & 7) == 4 || (uDeck < .5 && (dd.r & 3) == 1)) continue;
       vec2 lp = vec2(t) + .5 + vec2(.36, -.36) * (((t.x >> 1) & 1) == 0 ? 1. : -1.);
       float r2 = dot(p - lp, p - lp);
       glow += exp(-r2 * 4.5) * 3.2 + exp(-r2 * 260.) * 9.;
     }
-    c += alb * vec3(1., .72, .38) * glow * uNight * (water > 0. ? .25 : road > 0 ? 1. + uWet * 1.2 : .3);
+    c += alb * vec3(1., .72, .38) * glow * uNight * (water > 0. ? .04 : road > 0 ? 1. + uWet * 1.2 : .3);
   }
   o = vec4(tone(fogged(c, vW)), 1.);
 }`;
@@ -354,7 +366,6 @@ precision highp float; uniform float uNight; in vec2 vP; out vec4 o;
 void main(){ float a = (1. - smoothstep(-.9, 1., vP.x)) * (1. - smoothstep(.2, 1., abs(vP.y))) * smoothstep(-1., -.8, vP.x);
   o = vec4(vec3(1., .9, .68) * a * .55 * uNight, 1.); }`;
 
-const ROAD_Y = 0; // 길 높이 (다리 위는 뒤에 더한다)
 function program(gl, vs, fs) {
   const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('3D 셰이더: ' + gl.getShaderInfoLog(s)); return s; };
   const p = gl.createProgram();
@@ -424,7 +435,7 @@ export class View3D {
       this.pBeam = program(gl, BEAM_VS, BEAM_FS);
       this.lite = ['low', 'lowest'].includes(this.app.gfx.q) || this.app.device.profile === 'mobile';
       this.fx = new FX3D(this, gl, program, COMMON);
-      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl); this.mov = new Movers3D(gl); this.street = new Street3D(gl, this.lite); this.rain = new Rain3D(gl, program, this.lite);
+      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl); this.mov = new Movers3D(gl); this.bridge = new Bridges(gl); this.street = new Street3D(gl, this.lite); this.rain = new Rain3D(gl, program, this.lite);
     } catch (e) { console.error(e); this.gl = null; return false; }
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     // 하늘(화면 전체 삼각형)·땅(넓은 사각형)·빛/연기용 사각형
@@ -485,7 +496,7 @@ export class View3D {
 
   // 칸 정보 텍스처 두 장을 새로 채운다 (맵 전체 2만~4만 칸, 1ms 안팎)
   syncMaps() {
-    const w = this.world, R = this.app.renderer, gl = this.gl, d = this.mapData, N = W * H;
+    const w = this.world, R = this.app.renderer, gl = this.gl, d = this.mapData, N = W * H, cnt = joins(w);
     const wat = new Float32Array(N), occ = new Float32Array(N);
     for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
       const road = w.road[i], b = w.bld[i], o = i * 4;
@@ -494,8 +505,8 @@ export class View3D {
         const r = (dx, dy) => { const nx = x + dx, ny = y + dy; return nx >= 0 && ny >= 0 && nx < W && ny < H ? w.road[ny * W + nx] : isHW(road); };
         diag = (r(1, 1) ? 1 : 0) | (r(-1, 1) ? 2 : 0) | (r(1, -1) ? 4 : 0) | (r(-1, -1) ? 8 : 0);
       }
-      d[o] = w.terrain[i] | (diag << 2);
-      d[o + 1] = road;
+      d[o] = w.terrain[i] | (diag << 2) | (cnt[i] >= 3 ? 64 : 0);
+      d[o + 1] = road | (w.wLen[i] ? ((w.wAxis[i] === 1 ? 0 : 1) << 3) | (clamp(2 * w.wPos[i] - w.wLen[i] + 8, 1, 15) << 4) : 0);
       d[o + 2] = (road ? R.roadMask(x, y) : 0) | ((w.rail[i] ? R.railMask(x, y) : 0) << 4);
       d[o + 3] = (b ? (b.zone || 0) & 3 : w.zone[i] & 3) | (w.rail[i] ? 4 : 0) | (b ? 8 : 0) | (w.tree[i] ? 16 : 0) | (b && b.def ? 32 : 0) | (w.ruinAt[i] ? 64 : 0);
       wat[i] = w.terrain[i] === TERRAIN.WATER ? 1 : 0;
@@ -718,11 +729,11 @@ export class View3D {
     this.keyMove(dt); this.moveCam(dt); this.matrices();
     // 월드가 바뀌었으면 칸 정보와 청크를 맞춘다 (빠른 배속에서도 0.3초에 한 번까지만)
     this.syncT += dt;
-    if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); }
+    if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); this.bridge.build(this.world); }
     this.buildQueued(this.queue.length > 40 ? 14 : 5);
-    const L = this.L; this.street.update(R, this.cam, this.fwd, dt, speed, L.night, () => 0);
+    const L = this.L; this.street.update(R, this.cam, this.fwd, dt, speed, L.night, this.bridge.at);
     const nBeam = this.fillCars();
-    R.trains.update(R.game, dt, speed, this.lite ? 4 : 10); R.movers.detail = R.q.detail; R.movers.update(R.game, dt, speed); this.mov.fill(R, L.night, () => 0);
+    R.trains.update(R.game, dt, speed, this.lite ? 4 : 10); R.movers.detail = R.q.detail; R.movers.update(R.game, dt, speed); this.mov.fill(R, L.night, this.bridge.at);
     this.fx.step(dt, speed); this.fx.collect();
 
     // 1) 그림자 지도: 해 쪽에서 본 깊이 (보는 곳 둘레만)
@@ -740,6 +751,7 @@ export class View3D {
         if (!ch.vao || ch.x1 < tx - rad - 6 || ch.x0 > tx + rad + 6 || ch.y1 < tz - rad - 6 || ch.y0 > tz + rad + 6) continue;
         gl.bindVertexArray(ch.vao); gl.drawElements(gl.TRIANGLES, ch.ni, gl.UNSIGNED_INT, 0);
       }
+      this.bridge.draw();
       gl.useProgram(this.pInstD.p); gl.uniformMatrix4fv(this.pInstD.u('uVP'), false, this.svp); gl.uniform1f(this.pInstD.u('uTime'), this.time); gl.uniform1f(this.pInstD.u('uDepth'), 1);
       this.land.draw((q) => q.x1 > tx - rad - 2 && q.x0 < tx + rad + 2 && q.y1 > tz - rad - 2 && q.y0 < tz + rad + 2);
       this.cars.draw(); this.mov.draw(); this.street.draw();
@@ -772,9 +784,10 @@ export class View3D {
     // 땅
     common(this.pGround);
     gl.uniform1i(this.pGround.u('uMap'), 1); gl.uniform1i(this.pGround.u('uSoft'), 2); gl.uniform2f(this.pGround.u('uSize'), W, H);
-    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.land.tex); gl.uniform1i(this.pGround.u('uExt'), 5); gl.uniform1f(this.pGround.u('uExtM'), this.land.M);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.land.tex); gl.uniform1i(this.pGround.u('uExt'), 5); gl.uniform1f(this.pGround.u('uExtM'), this.land.M); gl.uniform1f(this.pGround.u('uDeck'), 0);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 8); // 땅을 깊이에서 살짝 뒤로 → 바닥에 붙은 잔디·길 면이 멀리서도 땅에 묻히지 않는다
-    gl.bindVertexArray(this.vaoGround); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.bindVertexArray(this.vaoGround); gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.uniform1f(this.pGround.u('uDeck'), 1); this.bridge.drawTop(); gl.disable(gl.POLYGON_OFFSET_FILL); // 다리 상판
     // 건물·나무 (화면에 걸친 청크만)
     common(this.pMesh); gl.uniform1f(this.pMesh.u('uDepth'), 0);
     let drawn = 0;
@@ -783,6 +796,7 @@ export class View3D {
       gl.bindVertexArray(ch.vao); gl.drawElements(gl.TRIANGLES, ch.ni, gl.UNSIGNED_INT, 0); drawn++;
     }
     if (this.land.hill) { gl.bindVertexArray(this.land.hill.vao); gl.drawElements(gl.TRIANGLES, this.land.hill.ni, gl.UNSIGNED_INT, 0); } // 맵 밖 산
+    this.bridge.draw();
     this.drawn = drawn;
     common(this.pInst); gl.uniform1f(this.pInst.u('uDepth'), 0);
     this.land.draw((q) => this.visible(q));
@@ -817,8 +831,8 @@ export class View3D {
     let n = 0;
     for (const c of all) {
       if (c.path && c.wait > 0) continue; // path 가 있으면 출동한 소방차·구급차
-      const T = CAR[c.type], p = c.path ? R.emergency.pose(c) : R.carPose(c), hl = Math.hypot(p.hx, p.hy) || 1, hx = p.hx / hl, hz = p.hy / hl, y = ROAD_Y;
-      this.cars.put(c, p.x, y, p.y, hx, hz, c.path ? 1 : clamp(c.a, 0.01, 1), Math.max(night * 0.55, c.brake || c.phase === 'work' ? 1.5 : 0));
+      const T = CAR[c.type], p = c.path ? R.emergency.pose(c) : R.carPose(c), hl = Math.hypot(p.hx, p.hy) || 1, hx = p.hx / hl, hz = p.hy / hl, y0 = this.bridge.height(p.x + hx * T.L, p.y + hz * T.L), y1 = this.bridge.height(p.x - hx * T.L, p.y - hz * T.L), y = (y0 + y1) / 2;
+      this.cars.put(c, p.x, y, p.y, hx, hz, c.path ? 1 : clamp(c.a, 0.01, 1), Math.max(night * 0.55, c.brake || c.phase === 'work' ? 1.5 : 0), (y0 - y1) / (2 * T.L));
       if (night > 0.05) { const o = n++ * 8; d[o] = p.x; d[o + 1] = p.y; d[o + 2] = hx; d[o + 3] = hz; d[o + 4] = T.L; d[o + 5] = T.W; d[o + 6] = y; d[o + 7] = 0; }
     }
     if (this.street.show) for (const q of this.street.parked) this.cars.put(q.c, q.x, 0, q.z, q.hx, q.hz, 1, 0);

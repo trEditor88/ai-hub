@@ -9,6 +9,23 @@ import { TYPES, pickVehicle } from './vehicles.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // 도로 종류마다 한 방향 차로의 가운데 (중앙선에서 떨어진 거리, 타일)
 export const LANES = { [ROAD.STREET]: [0.17], [ROAD.AVENUE]: [0.105, 0.27], [ROAD.ALLEY]: [0.12], [ROAD.ARTERIAL]: [0.115, 0.29], [ROAD.HIGHWAY]: [0.095, 0.22, 0.355], [ROAD.TOLL]: [0.095, 0.22, 0.355] };
+// 나란히 깐 넓은 길(world.computeWide)은 가운데를 기준으로 오른쪽 통행: 칸 하나가 한 방향이다. 차로 수는 바닥의 차선과 같다
+const PER = { [ROAD.STREET]: 2, [ROAD.AVENUE]: 2, [ROAD.ALLEY]: 1, [ROAD.ARTERIAL]: 3, [ROAD.HIGHWAY]: 4, [ROAD.TOLL]: 4 }, ONEWAY = {};
+for (const k in PER) ONEWAY[k] = Array.from({ length: PER[k] }, (_, n) => -0.5 + (n + 0.5) / PER[k]).map((v, n, a) => (n === a.length - 1 ? Math.min(v, 0.36) : v));
+// 넓은 길의 칸 i 를 d 방향으로 달리면 1 = 제 방향, -1 = 거꾸로, 0 = 상관없음(좁은 길·한가운데 칸·가로지르기)
+export function flow(w, i, d) {
+  const k = w.wLen[i]; if (!k || (d < 2) !== (w.wAxis[i] === 1)) return 0;
+  const s = w.wPos[i] + 0.5 - k / 2; if (!s) return 0;
+  return (d < 2 ? s > 0 : s < 0) === (d === 0 || d === 2) ? 1 : -1;
+}
+const lanesOf = (w, i, d) => (flow(w, i, d) > 0 ? ONEWAY : LANES)[w.road[i]];
+// 칸마다 이어진 길의 수. 넓은 길에서 옆으로 붙은 칸은 세지 않는다 → 3 이상이면 진짜 갈림길 (땅 셰이더의 건널목도 이걸 쓴다)
+export function joins(w) {
+  w.computeWide(); const cnt = new Uint8Array(w.N);
+  for (let i = 0; i < w.N; i++) { if (!w.road[i]) continue; const x = i % W, y = (i / W) | 0; DIRS.forEach(([dx, dy], d) => { if (!w.inb(x + dx, y + dy)) return; const j = i + dx + dy * W; if (w.road[j] && !beside(w, i, j, d)) cnt[i]++; }); }
+  return cnt;
+}
+const beside = (w, i, j, d) => w.wLen[i] > 0 && w.wLen[j] === w.wLen[i] && w.wAxis[i] === w.wAxis[j] && (d < 2) !== (w.wAxis[i] === 1);
 const CYCLE = 18, GREEN = 7, YELLOW = 1.3; // 신호 한 바퀴(초): 가로 초록·노랑·모두 빨강 → 세로
 export const STOP = 0.24;                  // 교차로 앞 칸의 끝에서 정지선까지 (view3d.js 땅 셰이더의 건널목과 맞춘다)
 const ON_ROAD = 0.07;                      // 사람 한 명당 지금 달리는 차 (가장 붐빌 때의 약 7할이 평소)
@@ -34,8 +51,7 @@ export class Traffic {
   // 교차로와 신호등 자리
   survey(w) {
     this.ver = w.version; this.w = w;
-    const cnt = (this.cnt = new Uint8Array(w.N)), sig = (this.sig = new Uint8Array(w.N));
-    for (let i = 0; i < w.N; i++) { if (!w.road[i]) continue; const x = i % W, y = (i / W) | 0; for (const [dx, dy] of DIRS) if (w.inb(x + dx, y + dy) && w.road[i + dx + dy * W]) cnt[i]++; }
+    const cnt = (this.cnt = joins(w)), sig = (this.sig = new Uint8Array(w.N));
     for (let i = 0; i < w.N; i++) {
       if (cnt[i] < 3) continue;
       const x = i % W, y = (i / W) | 0; let big = 0, near = 0, wide = w.road[i] !== ROAD.STREET && w.road[i] !== ROAD.ALLEY;
@@ -77,9 +93,9 @@ export class Traffic {
     let type = pickVehicle(truck);
     if (w.road[i] === ROAD.ALLEY && TYPES[type].L > 0.21) type = truck ? 'box' : 'van'; // 골목에는 큰 차가 다니지 않는다
     const x = i % W, y = (i / W) | 0, from = [];
-    DIRS.forEach(([dx, dy], d) => { if (w.inb(x + dx, y + dy) && w.road[i + dx + dy * W]) from.push(d ^ 1); });
+    DIRS.forEach(([dx, dy], d) => { if (w.inb(x + dx, y + dy) && w.road[i + dx + dy * W] && flow(w, i, d ^ 1) >= 0 && !beside(w, i, i + dx + dy * W, d)) from.push(d ^ 1); });
     if (!from.length) return;
-    const lanes = LANES[w.road[i]], c = { i, prev: -1, in: from[(Math.random() * from.length) | 0], out: 0, t: 0.1 + Math.random() * 0.5, v: 0, a, len: 1, go: -1, stuck: 0, life: 25 + Math.random() * 50, type,
+    const din = from[(Math.random() * from.length) | 0], lanes = lanesOf(w, i, din), c = { i, prev: -1, in: din, out: 0, t: 0.1 + Math.random() * 0.5, v: 0, a, len: 1, go: -1, stuck: 0, life: 25 + Math.random() * 50, type,
       look: (Math.random() * 1000) | 0, pull: 0, lane: Math.random(), ln: 0, L: TYPES[type].L, speed: (1.35 + Math.random() * 0.75) * (TYPES[type].L > 0.17 ? 0.85 : 1) };
     const [dx, dy] = DIRS[c.in]; c.prev = i - dx - dy * W;
     c.j = this.next(w, i, c.in);
@@ -102,7 +118,9 @@ export class Traffic {
       const [dx, dy] = DIRS[k]; if (!w.inb(x + dx, y + dy)) continue;
       const j = i + dx + dy * W;
       if (!w.road[j] || stop.has(j)) continue;
-      const v = (Math.min(w.traffic[j], ROAD_TYPES[w.road[j]].cap * 1.5) + 4) * (k === d ? 1.7 : 1);
+      let v = (Math.min(w.traffic[j], ROAD_TYPES[w.road[j]].cap * 1.5) + 4) * (k === d ? 1.7 : 1);
+      if (flow(w, j, k) < 0) v *= 0.004;                                                             // 넓은 길을 거꾸로 달리지 않는다
+      if (beside(w, i, j, k)) v *= flow(w, i, d) < 0 ? (right[d] === k ? 400 : 0.01) : k === d ? 1 : 0.03; // 옆 칸으로는 가로지를 때나, 잘못 들어섰을 때만
       o.push(j, v); sum += v;
     }
     if (!o.length) { if (hw && (x === 0 || y === 0 || x === W - 1 || y === H - 1)) return -1; const [dx, dy] = DIRS[d ^ 1], b = i + dx + dy * W; return w.inb(x + dx, y + dy) && w.road[b] ? b : -1; }
@@ -164,7 +182,7 @@ export class Traffic {
     if (c.life <= 0) { if ((c.a -= dt * 2.5) <= 0) return false; } else if (c.a < 1) c.a = Math.min(1, c.a + dt * 2.5);
     const x = c.i % W, y = (c.i / W) | 0;
     if (c.life > 0 && (Math.abs(x + 0.5 - F.x) > far || Math.abs(y + 0.5 - F.y) > far)) return false; // 안 보이는 곳
-    const L = this.list, T = ROAD_TYPES[w.road[c.i]], toEnd = (1 - c.t) * c.len, lanes = LANES[w.road[c.i]];
+    const L = this.list, T = ROAD_TYPES[w.road[c.i]], toEnd = (1 - c.t) * c.len, lanes = lanesOf(w, c.i, c.in);
     // 사이렌이 다가오면 오른쪽으로 비켜 천천히
     if (c.pull > 0 || hot.size) c.pull = clamp(c.pull + (hot.has(c.i) ? 4 : -1.5) * dt, 0, 1);
     const cross = c.j >= 0 && this.cnt[c.j] >= 3, turn = cross && c.k >= 0 ? turnOf(c.out, dirOf(c.j, c.k)) : 0;

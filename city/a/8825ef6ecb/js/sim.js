@@ -28,6 +28,9 @@ function kernel(r, bw, bh) {
   return k;
 }
 
+// 행복도가 LEAVE 아래인 집에서는 주민이 조금씩 떠난다. 건물이 무너지지는 않고, 아무리 불행해도 반은 남는다.
+// 하루에 떠나는 몫은 0.4%까지. 이 규칙이 없던 때 저장한 도시에는 1년(360일)에 걸쳐 서서히 걸린다 (state.mood.ease 0→1)
+const LEAVE = 35, LEAVE_MAX = 0.5, LEAVE_RATE = 0.004, EASE_DAYS = 360;
 export class Game {
   constructor(world, state) {
     this.world = world;
@@ -44,6 +47,8 @@ export class Game {
       st.milestone = k; st.msv = 2;
     }
     if (st.tollRate == null) st.tollRate = TOLL.def;
+    const old = !!state && !(st.mood && st.mood.ease >= 0); if (!st.mood || !(st.mood.ease >= 0)) st.mood = { ease: old ? 0 : 1 };
+    this.gone = 0; this.why = [];
     this.stats = {};
     this.shortage = {}; // 도시 문제별 부족 정도 0~1
     this.nuis = new Float32Array(world.N);
@@ -57,6 +62,7 @@ export class Game {
     this.events = []; // UI 알림 큐
     this.zoneTiles = [];
     this.recomputeAll();
+    if (old && this.stats.pop > 100 && this.stats.happiness < LEAVE) this.notify(`🧳 이제 행복도가 ${LEAVE}%보다 낮으면 주민이 조금씩 떠나요. 이 도시에는 1년에 걸쳐 서서히 적용됩니다`, 'info');
   }
 
   // at: 알림을 눌렀을 때 화면을 옮길 칸 { x, y }
@@ -721,11 +727,13 @@ export class Game {
     const counts = { r: 0, c: 0, i: 0 };
     // 세금을 내는 주민·일자리: 정전·단수된 곳은 빠진다 (방금 들어선 건물은 다음 날 공급 계산 전까지 봐준다)
     let payPop = 0, payC = 0, payI = 0;
+    const bad = { 전력: 0, 수도: 0, 오염: 0, 병원: 0, 치안: 0, 학교: 0 }; let room = 0, empty = 0; // 불행한 까닭(인구로 단 몫) · 빈집
     const happyOf = (b) => {
       const i = w.idx(b.x, b.y), c = w.cov;
       let hp = 40 + w.lv[i] * 0.35 + c.health[i] * 10 + c.police[i] * 6 * (1 - (this.shortage.crime || 0)) + c.edu[i] * 5 - w.pol[i] * 0.35 - probHap;
-      if (!b.powered) hp -= 25;
-      if (!b.watered) hp -= 25;
+      if (!b.powered) { hp -= 25; bad.전력 += 25 * b.pop; }
+      if (!b.watered) { hp -= 25; bad.수도 += 25 * b.pop; }
+      bad.오염 += w.pol[i] * 0.35 * b.pop; bad.병원 += (1 - c.health[i]) * 10 * b.pop; bad.치안 += (1 - c.police[i]) * 6 * b.pop; bad.학교 += (1 - c.edu[i]) * 5 * b.pop;
       b.happy = clamp(hp, 0, 100);
       happySum += b.happy * b.pop; homes += b.pop;
     };
@@ -752,6 +760,7 @@ export class Game {
       const served = (b.powered && b.watered) || b.age <= 1;
       if (b.zone === 1) {
         pop += b.pop; counts.r++;
+        if (live && b.age > 40) { room += st.pop[b.level]; empty += st.pop[b.level] - b.pop; }
         if (served) payPop += b.pop;
         if (b.pop > 0) happyOf(b);
       } else if (b.zone === 2) { jobsC += b.jobs; counts.c++; if (served) payC += b.jobs; }
@@ -780,6 +789,9 @@ export class Game {
     const t = this.state.tax;
     let happiness = homes ? happySum / homes : 60;
     happiness = clamp(happiness - Math.max(0, t.r - 9) * 2.5 - Math.max(0, (t.c + t.i) / 2 - 9) * 1.2, 0, 100);
+    this.hapShift = homes ? happiness - (happySum / homes + ns.happyPenalty + (crisis ? crisis.shock : 0) + (this.state.mutiny ? MUTINY.hap : 0)) : 0; // 집집마다 다르지 않은 몫(세금·국방·위기)
+    const why = Object.entries(bad).map(([k, v]) => [k, homes ? v / homes : 0]).concat(CITY_PROBLEMS.map((p) => [p.name, p.hap * (this.shortage[p.id] || 0)]), [['높은 세금', Math.max(0, t.r - 9) * 2.5 + Math.max(0, (t.c + t.i) / 2 - 9) * 1.2], ['국방·위기', ns.happyPenalty + (crisis ? crisis.shock : 0) + (this.state.mutiny ? MUTINY.hap : 0)]]);
+    this.why = why.filter((q) => q[1] > 3).sort((a, b) => b[1] - a[1]).slice(0, 2).map((q) => q[0]);
     const workers = pop * 0.6;
     const jobs = jobsC + jobsI + jobsS;
     const incomeR = payPop * t.r * 0.010, incomeC = payC * t.c * 0.018, incomeI = payI * t.i * 0.016;
@@ -787,7 +799,7 @@ export class Game {
     const incomeT = (this.tollFlow || 0) * (this.state.tollRate || 0) * TOLL.perUnit;
     this.stats = {
       pop, jobsC, jobsI, jobsS, jobs, workers, unemployed: Math.max(0, workers - jobs),
-      happiness, counts, roadTiles,
+      happiness, counts, roadTiles, vacant: room ? empty / room : 0,
       incomeDay: incomeR + incomeC + incomeI + incomeB + incomeT, incomeR, incomeC, incomeI, incomeB, incomeT,
       upkeepMonth: upkeep, military: ns.upkeep, roadUp: this._roadUp, railUp: this._railUp,
     };
@@ -796,6 +808,7 @@ export class Game {
   computeDemand() {
     const s = this.stats, t = this.state.tax, d = this.state.demand;
     let R = 45 + (100 * (s.jobs - s.workers)) / (s.workers + 40) + (s.happiness - 50) * 0.6 - (t.r - 9) * 5;
+    R -= (s.vacant || 0) * 150; // 빈집이 많으면 새 집을 찾지 않는다
     if (s.pop < 60) R += 25;
     let C = 15 + (100 * (s.pop * 0.12 - s.jobsC)) / (s.jobsC + 30) - (t.c - 9) * 5;
     // 공항: 관광객이 상업 수요를 늘린다 (지방 공항 +6, 국제공항 +14, 최대 +24)
@@ -841,6 +854,9 @@ export class Game {
     return spawned;
   }
 
+  // 이 집에 남아 있을 주민의 몫 (1 = 다 산다)
+  staying(b) { const ease = this.state.mood.ease; if (!ease || !(b.pop > 0) || !(b.happy >= 0)) return 1; return 1 - ease * LEAVE_MAX * clamp((LEAVE - b.happy - (this.hapShift || 0)) / LEAVE, 0, 1); }
+
   // 건물 상태 갱신(입주율, 문제, 방치, 화재)
   updateBuildings() {
     const w = this.world, s = this.stats;
@@ -868,8 +884,8 @@ export class Game {
       if (ad && ad.apt) {
         // 입주율: 공급이 끊기면 빠지고, 주거 수요가 크게 모자라면 70%에서 멈춘다
         const ok = b.powered && b.watered && b.door >= 0;
-        const tgt = ok ? (this.state.demand.r > -30 ? 1 : 0.7) : 0.4;
-        b.occ = clamp(b.occ + clamp(tgt - b.occ, -0.03, 0.06), 0, 1);
+        const tgt = ok ? (this.state.demand.r > -30 ? 1 : 0.7) : 0.4, stay = this.staying(b);
+        const o0 = b.occ; b.occ = clamp(b.occ + (tgt > stay ? clamp(stay - b.occ, -LEAVE_RATE, 0.06) : clamp(tgt - b.occ, -0.03, 0.06)), 0, 1); if (tgt > stay && b.occ < o0) this.gone += (o0 - b.occ) * ad.apt.pop[b.level];
         continue;
       }
       if (!isZoned(b)) continue;
@@ -878,7 +894,9 @@ export class Game {
         if (b.abDays > 45) { if (b.struck) { w.clearZone(b); w.wreck(b, false); } else w.removeBuilding(b); changed = true; }
         continue;
       }
-      if (b.occ < 1) b.occ = Math.min(1, b.occ + 0.08);
+      const stay = b.zone === 1 ? this.staying(b) : 1;
+      if (b.occ < stay) b.occ = Math.min(stay, b.occ + (b.zone === 1 && b.age > 40 ? 0.02 : 0.08));
+      else if (b.occ > stay) { const o0 = b.occ; b.occ = Math.max(stay, b.occ - LEAVE_RATE); this.gone += (o0 - b.occ) * ZONE_STATS[1].pop[b.level]; }
       const problem = !b.powered || !b.watered || b.door < 0;
       b.bad = problem ? b.bad + 1 : Math.max(0, b.bad - 2);
       if (b.bad > 30) {
@@ -940,6 +958,8 @@ export class Game {
     if (st.day % 45 === 0 && this.problems) {
       for (const p of this.problems) if (p.sev > 0.25) this.notify(`${p.icon} ${p.name} 문제! ${p.fix}을(를) 지어야 해결됩니다 (행복도·지가 하락 중)`, 'bad');
     }
+    st.mood.ease = Math.min(1, st.mood.ease + 1 / EASE_DAYS);
+    if (st.day % 30 === 10) { const n = Math.round(Math.min(this.gone, (this.pop0 ?? s.pop) - s.pop)); this.gone = 0; this.pop0 = s.pop; if (n >= Math.max(5, s.pop * 0.004)) this.notify(`🧳 살기 힘들어 지난달 주민 ${n.toLocaleString()}명이 떠났습니다${this.why.length ? ` (까닭: ${this.why.join(', ')})` : ''}`, 'bad'); }
     if (st.money < 0 && st.day % 10 === 0) this.notify('⚠️ 재정 적자! 세율을 올리거나 지출을 줄이세요', 'bad');
     // 마일스톤
     while (st.milestone < MILESTONES.length - 1 && s.pop >= MILESTONES[st.milestone + 1].pop) {
@@ -968,6 +988,7 @@ export class Game {
     if (u.waterUse > u.waterSupply) return '💧 수도가 부족합니다! 급수 시설을 추가하세요.';
     const worst = (this.problems || []).filter((p) => p.sev > 0.15).sort((a, b) => b.sev - a.sev)[0];
     if (worst) return `${worst.icon} ${worst.name} 문제 발생! ${worst.fix}을(를) 지어야 합니다.`;
+    if (s.pop > 100 && s.happiness < LEAVE) return `😟 행복도가 낮아 주민이 조금씩 떠납니다.${this.why.length ? ` 까닭: ${this.why.join(', ')}` : ''}`;
     if (s.pop > 30 && s.counts.c + s.counts.i === 0) return '🏗️ 주민들이 일자리를 원합니다. 상업·산업 구역을 지정하세요.';
     if (this.state.demand.r > 30 && s.counts.r < 4) return '🏠 주거 수요가 높습니다. 주거 구역을 더 지정하세요.';
     if (this.state.demand.i > 40) return '🏗️ 산업 수요가 높습니다. 주거지에서 떨어진 곳에 산업 구역을 지정하세요.';

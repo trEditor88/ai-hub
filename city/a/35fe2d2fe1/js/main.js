@@ -69,9 +69,11 @@ const app = {
     }
     if (!data || !e) { alert('이 도시의 저장 데이터를 찾지 못했습니다.' + (this.auth.noServer ? '' : ' (로그인이 필요할 수 있어요)')); return false; }
     if (this.game && this.cityKey && this.cityKey !== e.key) this.leaveCity();
+    const was = this.game ? this.cityKey : null;
     this.cityKey = e.key;
-    if (!this.loadData(data)) { this.cityKey = null; return false; }
+    if (!this.loadData(data)) { this.cityKey = was; return false; } // 하던 도시는 그대로 저장된다
     Cities.patch(e.key, { opened: Date.now() });
+    this.based();
     this.auth.lastCloudSave = Date.now();
     this.syncUrl();
     this.ui.toast(`📂 ${data.state.cityName} — 불러왔습니다`, 'good');
@@ -113,6 +115,7 @@ const app = {
       return true;
     } catch (e) {
       console.error('load failed', e);
+      if (this.game) setMapSize(this.game.world.W, this.game.world.H); // 열다 만 도시의 크기가 지금 도시에 남지 않게
       this.ui && this.ui.toast('⚠️ 저장 데이터를 불러오지 못했습니다', 'bad');
       return false;
     }
@@ -122,6 +125,7 @@ const app = {
   snapshot() {
     const data = this.game.serialize();
     data.cam = { ...this.renderer.cam };
+    data.at = Date.now(); // 저장한 때 (목록이 망가졌을 때 되살리는 데 쓴다)
     return data;
   },
 
@@ -144,7 +148,10 @@ const app = {
 기존 도시는 그대로 유지되고, 되돌릴 수 없습니다.`)) return;
     const R = this.renderer, [tx, ty] = R.screenToTile(R.cw / 2, R.ch / 2), z = R.cam.z;
     const snap = this.snapshot();
-    const { data, dy } = expandWorldData(snap.world, nx);
+    snap.state = JSON.parse(JSON.stringify(snap.state)); // 실패해도 지금 도시의 반란 좌표가 밀리지 않게 복사본에서 옮긴다
+    let made;
+    try { made = expandWorldData(snap.world, nx); } catch (e) { console.error('expand failed', e); setMapSize(g.world.W, g.world.H); this.ui.toast('⚠️ 맵을 넓히지 못했습니다', 'bad'); return; }
+    const { data, dy } = made;
     snap.world = data;
     const mu = snap.state.mutiny; // 반란 부대의 좌표도 함께 옮긴다
     if (mu) for (const p of [mu.from, mu.goal, ...mu.units]) { p.y += dy; if (p.w) p.w = null; }
@@ -173,21 +180,59 @@ const app = {
     return `${this.cityKey}|${t.length}|${h}`;
   },
 
-  save() {
-    if (!this.game || !this.cityKey) return;
-    this.keepT = 0; this.saveT = performance.now(); this.kept = this.mark();
+  // ── 같은 도시를 연 다른 창 ──
+  // 이 창의 도시가 마지막으로 읽거나 쓴 저장이 어느 것인지 적어 둔다
+  based() { const e = this.cityKey && Cities.latest(this.cityKey); this.base = e ? { key: e.key, rev: e.updated } : null; },
+  // 그 뒤에 다른 창이 '새로 저장'했거나(newer) '지웠는가'(gone)
+  other() {
+    const b = this.base;
+    if (!b || b.key !== this.cityKey) return '';
+    const e = Cities.latest(b.key);
+    return e ? (e.updated !== b.rev ? 'newer' : '') : Cities.has(b.key) ? '' : 'gone';
+  },
+  // 이 창에서 바꾼 것이 없으면 다른 창이 저장한 새 도시로 맞춘다
+  async catchUp() {
+    if (!this.game || !this.cityKey || this.other() !== 'newer' || this.mark() !== this.kept) return false;
+    const sp = this.speed, key = this.cityKey;
+    if (!(await this.openCity({ key }))) return false;
+    this.ui.setSpeed(sp);
+    this.ui.toast('🔄 다른 창에서 저장한 최신 도시로 맞췄어요', 'info');
+    return true;
+  },
+
+  // 저장했으면 true
+  save(asNew = false) {
+    if (!this.game || !this.cityKey) return false;
+    const other = this.other();
+    if (other === 'gone' && !asNew) { // 다른 창에서 일부러 지운 도시를 자동 저장이 되살리지 않는다
+      this.kept = this.mark(); this.keepT = 0; this.saveT = performance.now();
+      if (this.goneKey !== this.cityKey) { this.goneKey = this.cityKey; this.ui.toast('🗑️ 다른 창에서 지운 도시라 저장하지 않아요. 계속 쓰려면 💾를 누르세요', 'bad'); }
+      return false;
+    }
+    if (other === 'newer' && this.mark() === this.kept) return false; // 이 창은 묵은 것일 뿐이다: 덮지도, 따로 두지도 않는다
+    if (other) { // 다른 창의 저장을 덮지 않고, 이 창 것은 새 도시로 따로 둔다
+      const s = this.game.state;
+      this.cityKey = Cities.newKey(); this.base = null;
+      if (other === 'newer') { s.cityName = `${s.cityName.replace(/ \(다른 창\)$/, '')} (다른 창)`; this.ui.toast(`⚠️ 다른 창에서도 이 도시를 저장해서, 여기 것은 «${s.cityName}»(으)로 따로 저장해요`, 'bad'); }
+    }
+    this.keepT = 0; this.saveT = performance.now();
     const st = this.game.state;
     const ok = Cities.write(this.cityKey, this.snapshot(), { city: st.cityName, pop: (this.game.stats && this.game.stats.pop) || 0, day: st.day, map: this.game.world.W });
+    if (ok) { this.kept = this.mark(); this.based(); }
+    if (other) this.syncUrl();
     if (!ok && !this.warnedQuota) {
       this.warnedQuota = true;
       this.ui.toast(this.auth.user ? '⚠️ 브라우저 저장 공간이 가득 찼습니다 — 클라우드에만 저장됩니다' : '⚠️ 브라우저 저장 공간이 가득 찼습니다 — 안 쓰는 도시를 지워 주세요' + (this.auth.noServer ? '' : ' (로그인하면 클라우드에 저장돼요)'), 'bad');
     }
+    return ok;
   },
 
   // 💾 버튼: 로컬 저장 + 로그인 상태면 클라우드에도 저장
   saveAll() {
-    this.save();
+    if (this.other() === 'newer' && this.mark() === this.kept) { this.catchUp(); return; }
+    const ok = this.save(true);
     if (this.auth.user) this.auth.cloudSave();
+    else if (!ok) this.ui.toast('⚠️ 저장하지 못했어요. 저장 공간이 가득 찼으니 안 쓰는 도시를 지워 주세요', 'bad');
     else this.ui.toast(this.auth.noServer ? '💾 이 기기에 저장했어요' : '💾 이 브라우저에 저장되었습니다 (로그인하면 클라우드에도 저장돼요)', 'good');
   },
 
@@ -370,6 +415,7 @@ const app = {
     }
     rows.sort((a, b) => b.t - a.t);
     this.cityCountText = user ? `☁️ 클라우드 ${A.cities.length}/${A.maxCities}` : rows.length ? (A.noServer ? '💻 이 기기에 저장' : '💻 이 기기에만 저장 · 로그인하면 클라우드에도') : '';
+    if (this.rescued) this.cityCountText = `🛟 목록에서 빠졌던 도시 ${this.rescued}개를 되찾았어요 · ${this.cityCountText}`;
     $('cityCount').textContent = this.cityCountText;
     const esc = (t) => String(t).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const fmtT = (ms) => new Date(ms).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' });
@@ -394,6 +440,7 @@ const app = {
     $('start').classList.add('hidden');
     this.ui.setSpeed(1);
     this.syncUrl();
+    this.catchUp();
   },
 
   async deleteCity(r) {
@@ -514,6 +561,7 @@ document.querySelectorAll('#topbar button[title]').forEach((b) => b.setAttribute
 app.auth = new Auth(app);
 installCheats(app);
 Cities.migrateLegacy(SAVE_KEY);
+app.rescued = Cities.recover();
 app.renderCityList();
 // 주소에 도시가 지정돼 있으면(?c= 클라우드 · ?l= 이 기기) 로그인 상태를 확인한 뒤 바로 연다
 {
@@ -535,6 +583,11 @@ $('btnNew').onclick = () => {
 };
 // 폰은 beforeunload 가 안 올 때가 많다 → 화면이 가려지는 순간에도 저장한다
 for (const ev of ['beforeunload', 'pagehide']) window.addEventListener(ev, () => app.keep());
-document.addEventListener('visibilitychange', () => { if (document.hidden) app.keep(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) app.keep(); else if ($('start').classList.contains('hidden')) app.catchUp(); });
 // 다른 탭에서 도시를 만들거나 지우면 시작 화면 목록을 다시 그린다
-window.addEventListener('storage', (e) => { if (e.key === 'gridopolis-cities-v1' && !$('start').classList.contains('hidden')) { Cities.reload(); app.renderCityList(); } });
+// 이 창이 멈춰 있고 바뀐 것이 없으면 다른 창이 저장한 도시로 바로 맞춘다
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'gridopolis-cities-v1') return;
+  Cities.reload();
+  if (!$('start').classList.contains('hidden')) app.renderCityList(); else if (app.speed === 0 && !document.hidden) app.catchUp();
+});

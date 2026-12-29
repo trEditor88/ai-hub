@@ -90,7 +90,7 @@ export function flameFrames() {
 
 // 불이 붙은 자리: 지붕 위와 앞쪽 벽 (건물 상자 목록 [x0,y0,x1,y1,꼭대기 높이] 에서 고른다). z 는 높이 px, s 는 크기 배율
 export function fireSpots(boxes, w, h, seed) {
-  const r = mulberry32((seed % 64) * 131 + 7), out = [], n = Math.min(12, 3 + Math.round(w * h * 1.4));
+  const r = mulberry32((seed % 64) * 131 + 7), out = [], n = Math.min(14, 4 + Math.round(w * h * 2));
   const top = (x, y) => { let z = 0; for (const b of boxes) if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && (b[2] - b[0]) * (b[3] - b[1]) > 0.05 && b[4] > z) z = b[4]; return z; };
   for (let k = 0; k < n; k++) {
     const x = w * (0.24 + r() * 0.52), y = h * (0.24 + r() * 0.52), z = top(x, y);

@@ -249,7 +249,7 @@ export class FX3D {
     for (const p of this.sparks) { const u = p.t / p.max; line(p.x, p.y, p.z, -p.vx * p.tail, -p.vy * p.tail, -p.vz * p.tail, p.w * (1 + V.cam.dist * 0.02), 1 - u * u, p.wet ? 1 : 0, 0, 1 - u); }
     for (const b of this.fires) {
       const s = this.spots(b), lv = E.level(b), q = Math.min(1.6, 0.8 + 0.12 * (b.w + b.h)) * (0.3 + 0.7 * lv), cx = b.x + b.w / 2, cz = b.y + b.h / 2;
-      for (let k = 0; k < s.at.length; k++) { const p = s.at[k], x = b.x + p.x, y = p.z / ZS, z = b.y + p.y, h = 0.4 * p.s * q * (0.94 + 0.06 * Math.sin(t * 9 + k * 2)); this.add(dep(x, y, z) - 0.2, x, y, z, h, 1, 1, 1, 0.97, FLAME, Math.floor(t * 21 + k * 7.3 + b.seed) % FRAMES, k & 1 ? 1 : -1, 0.6); }
+      for (let k = 0; k < s.at.length; k++) { const p = s.at[k], x = b.x + p.x, y = p.z / ZS, z = b.y + p.y, h = 0.38 * p.s * q * (0.94 + 0.06 * Math.sin(t * 9 + k * 2)); this.add(dep(x, y, z) - 0.2, x, y, z, h, 1, 1, 1, 0.97, FLAME, Math.floor(t * 21 + k * 7.3 + b.seed) % FRAMES, k & 1 ? 1 : -1, 0.8); }
       const fl = 0.92 + 0.08 * Math.sin(t * 17 + b.seed) + 0.05 * Math.sin(t * 31), y = s.top + 0.25;
       this.add(dep(cx, y, cz) - 0.3, cx, y, cz, (0.7 + 0.25 * (b.w + b.h)) * fl, 1, 0.42, 0.12, (0.2 + 0.5 * night) * lv, GLOW, 0, 0, 0);
       lights.push([cx, y + 0.3, cz, (2.2 + 0.5 * (b.w + b.h)) * fl + s.top * 0.6, 2.4 * lv * fl, 0.95 * lv * fl, 0.24 * lv * fl]);

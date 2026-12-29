@@ -29,6 +29,25 @@ function fbm(n, x, y) {
   return v / 0.9375;
 }
 
+// 지형 공식: 시드 하나로 어느 자리든(맵 밖까지) 물·풀 명암·숲을 구한다. 3D 보기가 맵 밖 풍경을 이어 그릴 때도 쓴다 (v3d_land.js)
+export function terrainField(rand, W, H) {
+  const n1 = makeNoise(rand), n2 = makeNoise(rand), n3 = makeNoise(rand), n4 = makeNoise(rand), hy = (H / 2) | 0;
+  return {
+    water(x, y) {
+      let water = false;
+      const rw = 1.6 + fbm(n3, y / 9, 1.3) * 2.2;
+      if (Math.abs(x - (W * 0.7 + (fbm(n2, y / 22, 3.7) - 0.5) * 26)) < rw) water = true; // 강
+      const safe = x < 24 && Math.abs(y - hy) < 13;
+      if (!safe && fbm(n1, x / 16, y / 16) < 0.33) water = true;
+      // 큰 맵: 오른쪽 가장자리에 바다(해안선) — 해군 기지·조선소·담수화 시설 부지
+      if (W >= 120 && x > W - 7 - fbm(n2, y / 14, 9.1) * 16) water = true;
+      return water;
+    },
+    shade: (x, y) => fbm(n4, x / 6, y / 6),
+    forest: (x, y) => fbm(n3, x / 9 + 40, y / 9 + 40),
+  };
+}
+
 export const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 // 건물 저장: 객체마다 키 이름을 반복하지 않도록 열 이름(bk) 한 번 + 값 배열(bv)로 저장한다.
@@ -177,24 +196,12 @@ export class World {
 
   generate() {
     const rand = mulberry32(this.seed);
-    const n1 = makeNoise(rand), n2 = makeNoise(rand), n3 = makeNoise(rand), n4 = makeNoise(rand);
-    const hy = (H / 2) | 0;
+    const field = terrainField(rand, W, H), hy = (H / 2) | 0;
     this.highwayY = hy;
-    const riverX = (y) => W * 0.7 + (fbm(n2, y / 22, 3.7) - 0.5) * 26;
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const i = this.idx(x, y);
-        const e = fbm(n1, x / 16, y / 16);
-        this.shade[i] = fbm(n4, x / 6, y / 6);
-        let water = false;
-        const rw = 1.6 + fbm(n3, y / 9, 1.3) * 2.2;
-        if (Math.abs(x - riverX(y)) < rw) water = true;
-        const safe = x < 24 && Math.abs(y - hy) < 13;
-        if (!safe && e < 0.33) water = true;
-        // 큰 맵: 오른쪽 가장자리에 바다(해안선) — 해군 기지·조선소·담수화 시설 부지
-        if (W >= 120 && x > W - 7 - fbm(n2, y / 14, 9.1) * 16) water = true;
-        this.terrain[i] = water ? TERRAIN.WATER : TERRAIN.GRASS;
-      }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = this.idx(x, y);
+      this.shade[i] = field.shade(x, y);
+      this.terrain[i] = field.water(x, y) ? TERRAIN.WATER : TERRAIN.GRASS;
     }
     // 물 근접도 & 모래
     this.computeWaterProx();
@@ -205,7 +212,7 @@ export class World {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = this.idx(x, y);
       if (this.terrain[i] !== TERRAIN.GRASS) continue;
-      const f = fbm(n3, x / 9 + 40, y / 9 + 40);
+      const f = field.forest(x, y);
       if ((f > 0.6 && rand() < 0.8) || rand() < 0.02) this.tree[i] = 1;
     }
     // 고속도로 (외부 연결)

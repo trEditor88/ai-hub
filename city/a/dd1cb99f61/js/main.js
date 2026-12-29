@@ -125,7 +125,8 @@ const app = {
 
   // 알림을 눌렀을 때: 그 칸이 화면 가운데 오도록 옮기고, 너무 멀면 확대한다
   jumpTo({ x, y }) {
-    const R = this.renderer;
+    const R = this.renderer, v = this.v3d;
+    if (v && v.on) { v.auto = false; v.ease = 1; Object.assign(v.goal, { x: x + 0.5, z: y + 0.5, y: 0, dist: Math.min(v.goal.dist, 16) }); if (v.syncBar) v.syncBar(); return; }
     R.cam.z = Math.max(R.cam.z, 1.3);
     R.centerOn(x, y);
     R.clampCam();
@@ -284,7 +285,7 @@ const app = {
     } else if (this.v3d) this.v3d.exit();
     this.ui.on3d(!!(this.v3d && this.v3d.on));
   },
-  drainEvents() { const g = this.game; while (g.events.length) { const e = g.events.shift(); this.ui.toast(e.text, e.kind, e.at); } },
+  drainEvents() { const g = this.game; while (g.events.length) { const e = g.events.shift(); this.ui.toast(e.text, e.kind, e.at, e.group); } },
 
   attach(game) {
     this.game = game;

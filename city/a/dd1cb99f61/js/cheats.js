@@ -13,6 +13,9 @@ const CHEATS = {
     return '🔓 치트: 모든 건물을 열었습니다';
   },
 };
+// 짧은 별명. 첫 글자 m·u 에는 단축키가 없어서 평소 조작을 막지 않는다
+CHEATS.money = CHEATS.showmethemoney;
+CHEATS.unlock = CHEATS.modifythephasevariance;
 const WORDS = Object.keys(CHEATS), GAP = 2500; // 글자 사이가 이보다 벌어지면 처음부터
 const isPrefix = (s) => WORDS.some((w) => w.startsWith(s));
 

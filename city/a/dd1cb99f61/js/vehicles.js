@@ -44,39 +44,10 @@ const FREIGHT = mix({ box: 38, semi: 19, dump: 14, tanker: 11, mixer: 10, van: 8
 export const pickVehicle = (truck) => (truck ? FREIGHT : CIVIL)(Math.random());
 
 // ───────── 차체 그리기 ─────────
-function paint(g, hx, hy, name, c, lf, day) {
+// 차 모양. 2D(아래 paint)와 3D(v3d_cars.js)가 같은 정의를 쓴다: k 의 box·skin·end 를 각자 그림이나 삼각형으로 바꾼다
+export { GLASS };
+export function build(name, c, { box, skin, end, chain, windows, flat, fore }) {
   const { L, W } = TYPES[name];
-  const at = (f, r, z) => iso(hx * f - hy * r, hy * f + hx * r, z);
-  const path = (p) => { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (let k = 1; k < p.length; k++) g.lineTo(p[k][0], p[k][1]); g.closePath(); g.fill(); };
-  const col = (q, d = 0) => hsl(q[0], q[1], Math.max(0, Math.min(100, (q[2] + (q === GLASS ? d * 0.7 : d)) * lf)));
-  // 옆면 밝기: 화면 왼쪽(+y)을 보는 면이 밝고 오른쪽(+x)을 보는 면이 어둡다 (건물과 같은 빛)
-  const shade = (nx, ny) => (ny - nx) / Math.hypot(nx, ny) * 8 - 5;
-  // 상자. o: a·b=윗면이 뒤·앞에서 들어간 길이, i=윗면이 옆에서 들어간 폭, top=윗면 색, gloss=윗면 반사
-  const box = (f0, f1, w, z0, z1, q, o = {}) => {
-    const w1 = w - (o.i || 0), bot = [[f0, -w], [f1, -w], [f1, w], [f0, w]], e0 = f0 + (o.a || 0), e1 = f1 - (o.b || 0), top = [[e0, -w1], [e1, -w1], [e1, w1], [e0, w1]];
-    for (let k = 0; k < 4; k++) {
-      const a = bot[k], b = bot[(k + 1) % 4], a1 = top[k], b1 = top[(k + 1) % 4], nf = b[1] - a[1], nr = a[0] - b[0], nx = hx * nf - hy * nr, ny = hy * nf + hx * nr;
-      if (nx + ny <= 0.0001) continue;
-      g.fillStyle = col(q, shade(nx, ny));
-      path([at(a[0], a[1], z0), at(b[0], b[1], z0), at(b1[0], b1[1], z1), at(a1[0], a1[1], z1)]);
-    }
-    g.fillStyle = col(o.top || q, 8); path(top.map((t) => at(t[0], t[1], z1)));
-    if (o.gloss) { g.fillStyle = `rgba(255,255,255,${o.gloss * day})`; path([at(e0, -w1, z1), at(e1, -w1, z1), at(e1, -w1 * 0.2, z1), at(e0, -w1 * 0.2, z1)]); }
-  };
-  const sg = hx - hy >= 0 ? 1 : -1, sideOn = Math.abs(hx - hy) > 0.04, fore = hx + hy > 0;
-  // 보이는 옆면에 붙이는 그림(창·줄무늬), 앞면·뒷면에 붙이는 그림
-  const skin = (f0, f1, w, z0, z1, q) => { if (!sideOn) return; const r = (w + 0.001) * sg; g.fillStyle = col(q, shade(-hy * sg, hx * sg)); path([at(f0, r, z0), at(f1, r, z0), at(f1, r, z1), at(f0, r, z1)]); };
-  const end = (f, w, z0, z1, q, front) => { if (front !== fore || Math.abs(hx + hy) < 0.04) return; const s = front ? 1 : -1; g.fillStyle = col(q, shade(hx * s, hy * s)); path([at(f, -w, z0), at(f, w, z0), at(f, w, z1), at(f, -w, z1)]); };
-  // 뒤에서 앞으로 이어지는 덩어리는 화면에서 먼 것부터
-  const chain = (...parts) => { if (!fore) parts.reverse(); for (const p of parts) p(); };
-  const windows = (f0, f1, w, z0, z1, n) => { for (let k = 0; k < n; k++) { const s = (f1 - f0) / n; skin(f0 + s * k + s * 0.07, f0 + s * (k + 1) - s * 0.07, w, z0, z1, GLASS); } };
-
-  g.fillStyle = 'rgba(8,10,16,0.45)';
-  path([at(-L - 0.008, -W - 0.008, 0), at(L + 0.008, -W - 0.008, 0), at(L + 0.008, W + 0.008, 0), at(-L - 0.008, W + 0.008, 0)]);
-  const big = L > 0.17, wheel = big ? 1.5 : 1.2;
-  g.fillStyle = hsl(220, 8, 9 * lf + 3);
-  for (const f of L > 0.27 ? [-0.72, -0.5, 0.66] : big ? [-0.62, 0.62] : [-0.6, 0.6]) for (const r of [-W, W]) { const q = at(L * f, r, 0.9); g.beginPath(); g.ellipse(q[0], q[1], wheel, wheel * 1.08, 0, 0, TAU); g.fill(); }
-
   // 승용차: 차체 + 유리칸 [뒤끝, 앞끝(반길이 비율), 차체 높이, 지붕 높이]
   const car = (ca, cb, h0, h1, roof = c) => {
     box(-L, L, W, 0.7, h0, c, { a: L * 0.03, b: L * 0.04, i: W * 0.06, gloss: 0.2 });
@@ -97,7 +68,7 @@ function paint(g, hx, hy, name, c, lf, day) {
     case 'police': car(-0.72, 0.48, 2.6, 1.9, WHITE); skin(-L * 0.9, L * 0.9, W, 1.1, 2, [218, 78, 40]); skin(-L * 0.9, L * 0.9, W, 2, 2.3, [50, 92, 56]); box(-0.022, 0.008, 0.038, 4.5, 5.3, [218, 70, 48]); break;
     case 'pickup':
       box(-L, L, W, 0.7, 2.9, c, { b: L * 0.04, i: 0.003, gloss: 0.18 });
-      chain(() => { g.fillStyle = col(DARK); path([at(-L * 0.92, -W * 0.78, 2.95), at(-L * 0.1, -W * 0.78, 2.95), at(-L * 0.1, W * 0.78, 2.95), at(-L * 0.92, W * 0.78, 2.95)]); },
+      chain(() => flat(-L * 0.92, -L * 0.1, W * 0.78, 2.95, DARK),
         () => box(-L * 0.06, L * 0.6, W * 0.92, 2.9, 5, GLASS, { a: L * 0.06, b: L * 0.2, i: W * 0.14, top: c }));
       break;
     case 'van':
@@ -156,6 +127,44 @@ function paint(g, hx, hy, name, c, lf, day) {
       skin(-L, L * 0.46, W, 1.9, 2.6, WHITE); box(-L * 0.62, -L * 0.3, W * 0.6, 5, 6.4, DARK, { i: W * 0.1 }); // 사다리 회전대
     }, () => { cab(L * 0.52, 7, c, W)(); skin(L * 0.52, L, W, 1.9, 2.6, WHITE); end(L + 0.001, W, 1.9, 2.7, WHITE, true); box(L * 0.68, L * 0.8, W * 0.84, 7, 7.7, DARK); }); break;
   }
+}
+
+function paint(g, hx, hy, name, c, lf, day) {
+  const { L, W } = TYPES[name];
+  const at = (f, r, z) => iso(hx * f - hy * r, hy * f + hx * r, z);
+  const path = (p) => { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (let k = 1; k < p.length; k++) g.lineTo(p[k][0], p[k][1]); g.closePath(); g.fill(); };
+  const col = (q, d = 0) => hsl(q[0], q[1], Math.max(0, Math.min(100, (q[2] + (q === GLASS ? d * 0.7 : d)) * lf)));
+  // 옆면 밝기: 화면 왼쪽(+y)을 보는 면이 밝고 오른쪽(+x)을 보는 면이 어둡다 (건물과 같은 빛)
+  const shade = (nx, ny) => (ny - nx) / Math.hypot(nx, ny) * 8 - 5;
+  // 상자. o: a·b=윗면이 뒤·앞에서 들어간 길이, i=윗면이 옆에서 들어간 폭, top=윗면 색, gloss=윗면 반사
+  const box = (f0, f1, w, z0, z1, q, o = {}) => {
+    const w1 = w - (o.i || 0), bot = [[f0, -w], [f1, -w], [f1, w], [f0, w]], e0 = f0 + (o.a || 0), e1 = f1 - (o.b || 0), top = [[e0, -w1], [e1, -w1], [e1, w1], [e0, w1]];
+    for (let k = 0; k < 4; k++) {
+      const a = bot[k], b = bot[(k + 1) % 4], a1 = top[k], b1 = top[(k + 1) % 4], nf = b[1] - a[1], nr = a[0] - b[0], nx = hx * nf - hy * nr, ny = hy * nf + hx * nr;
+      if (nx + ny <= 0.0001) continue;
+      g.fillStyle = col(q, shade(nx, ny));
+      path([at(a[0], a[1], z0), at(b[0], b[1], z0), at(b1[0], b1[1], z1), at(a1[0], a1[1], z1)]);
+    }
+    g.fillStyle = col(o.top || q, 8); path(top.map((t) => at(t[0], t[1], z1)));
+    if (o.gloss) { g.fillStyle = `rgba(255,255,255,${o.gloss * day})`; path([at(e0, -w1, z1), at(e1, -w1, z1), at(e1, -w1 * 0.2, z1), at(e0, -w1 * 0.2, z1)]); }
+  };
+  const sg = hx - hy >= 0 ? 1 : -1, sideOn = Math.abs(hx - hy) > 0.04, fore = hx + hy > 0;
+  // 보이는 옆면에 붙이는 그림(창·줄무늬), 앞면·뒷면에 붙이는 그림
+  const skin = (f0, f1, w, z0, z1, q) => { if (!sideOn) return; const r = (w + 0.001) * sg; g.fillStyle = col(q, shade(-hy * sg, hx * sg)); path([at(f0, r, z0), at(f1, r, z0), at(f1, r, z1), at(f0, r, z1)]); };
+  const end = (f, w, z0, z1, q, front) => { if (front !== fore || Math.abs(hx + hy) < 0.04) return; const s = front ? 1 : -1; g.fillStyle = col(q, shade(hx * s, hy * s)); path([at(f, -w, z0), at(f, w, z0), at(f, w, z1), at(f, -w, z1)]); };
+  // 뒤에서 앞으로 이어지는 덩어리는 화면에서 먼 것부터
+  const chain = (...parts) => { if (!fore) parts.reverse(); for (const p of parts) p(); };
+  const windows = (f0, f1, w, z0, z1, n) => { for (let k = 0; k < n; k++) { const s = (f1 - f0) / n; skin(f0 + s * k + s * 0.07, f0 + s * (k + 1) - s * 0.07, w, z0, z1, GLASS); } };
+
+  g.fillStyle = 'rgba(8,10,16,0.45)';
+  path([at(-L - 0.008, -W - 0.008, 0), at(L + 0.008, -W - 0.008, 0), at(L + 0.008, W + 0.008, 0), at(-L - 0.008, W + 0.008, 0)]);
+  const big = L > 0.17, wheel = big ? 1.5 : 1.2;
+  g.fillStyle = hsl(220, 8, 9 * lf + 3);
+  for (const f of L > 0.27 ? [-0.72, -0.5, 0.66] : big ? [-0.62, 0.62] : [-0.6, 0.6]) for (const r of [-W, W]) { const q = at(L * f, r, 0.9); g.beginPath(); g.ellipse(q[0], q[1], wheel, wheel * 1.08, 0, 0, TAU); g.fill(); }
+
+  const flat = (f0, f1, w, z, q) => { g.fillStyle = col(q); path([at(f0, -w, z), at(f1, -w, z), at(f1, w, z), at(f0, w, z)]); };
+  build(name, c, { box, skin, end, chain, windows, flat, fore });
+
   // 등화류
   const z = big ? 2 : 1.55, f = fore ? L : -L;
   g.fillStyle = fore ? '#fff6dc' : '#e0281c';

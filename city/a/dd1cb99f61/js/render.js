@@ -16,7 +16,8 @@ import { Smoke } from './smoke2d.js';
 import { Trains, drawTrack, drawRailDeck, isBridge } from './trains.js';
 import { roadSurface, crossMask, crossings } from './roads_ultra.js';
 import { ObjCache } from './objcache.js';
-import { TYPES, pickVehicle, drawVehicle } from './vehicles.js';
+import { drawVehicle } from './vehicles.js';
+import { Traffic } from './traffic.js';
 import { Emergency } from './emergency.js';
 
 const HW = TW / 2, HH = TH / 2;
@@ -79,7 +80,6 @@ export class Renderer {
     this.setGame(game);
     this.cam = { x: 0, y: 0, z: 1 };
     this.overlay = null;
-    this.cars = [];
     this.time = 0;
     this.preview = null; // input이 채움
     this.hover = null;
@@ -111,7 +111,6 @@ export class Renderer {
       this._rfKey = this._rfOut = this.carCache = null; // 비운 캔버스를 다음에 재사용하지 않도록
       this.surf = null;
     }
-    if (this.cars.length > this.q.cars) this.cars.length = this.q.cars;
     if (this.smoky.list.length > this.q.particles) this.smoky.list.length = this.q.particles;
     this.pats = null;
     this.resize();
@@ -133,7 +132,7 @@ export class Renderer {
     this.groundSig = new Int32Array(W * H).fill(-1);
     this.groundVersion = -1;
     this.overlayStamp = 0;
-    this.cars = [];
+    this.traffic = new Traffic(this);
     this.trains = new Trains();
     this.movers = new Movers();
     this.strikes = new Strikes(this);
@@ -1202,99 +1201,18 @@ export class Renderer {
   }
 
   // ───────── 차량 ─────────
-  updateCars(dt, simSpeed) {
-    const w = this.world, game = this.game;
-    if (!this._roadList || this._roadVer !== game.state.day + '|' + w.version) {
-      this._roadVer = game.state.day + '|' + w.version;
-      const list = [], cum = [];
-      let acc = 0;
-      for (let i = 0; i < w.N; i++) if (w.road[i] && w.connected[i] && w.traffic[i] > 0.5) { acc += w.traffic[i]; list.push(i); cum.push(acc); }
-      this._roadList = list; this._roadCum = cum; this._roadAcc = acc;
-    }
-    const target = Math.min(this.q.cars, Math.round((game.trafficTotal || 0) / 22));
-    const mult = simSpeed === 0 ? 0 : 1;
-    // 스폰
-    let spawn = Math.min(6, target - this.cars.length);
-    while (spawn-- > 0 && this._roadList.length) {
-      const r = Math.random() * this._roadAcc;
-      let lo = 0, hi = this._roadCum.length - 1;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (this._roadCum[mid] < r) lo = mid + 1; else hi = mid; }
-      const i = this._roadList[lo];
-      const truck = Math.random() < Math.min(0.5, w.freight[i] / (w.traffic[i] + 1));
-      let type = pickVehicle(truck);
-      if (w.road[i] === ROAD.ALLEY && TYPES[type].L > 0.21) type = truck ? 'box' : 'van'; // 골목에는 큰 차가 다니지 않는다
-      this.cars.push({ i, j: -1, t: 0, prev: -1, life: 12 + Math.random() * 40, type, look: (Math.random() * 1000) | 0, pull: 0,
-        speed: (1.4 + Math.random() * 0.8) * (TYPES[type].L > 0.17 ? 0.88 : 1) });
-    }
-    if (this.cars.length > target + 20) this.cars.length = Math.max(0, target);
-    // 소방차·구급차가 다가오면 오른쪽으로 비켜 서행하고, 서 있는 소방차 앞에서는 멈춘다
-    const { hot, stop } = this.emergency, hold = this.q.carDetail >= 3 ? 0.98 : 0.35;
-    // 앞차와 겹치지 않게 간격을 둔다: 칸마다 그 칸을 지나는 차를 모아 앞차만 본다
-    const at = this._carAt ||= new Map();
-    at.clear();
-    for (const c of this.cars) { const a = at.get(c.i); if (a) a.push(c); else at.set(c.i, [c]); }
-    const close = (c) => {
-      const L = TYPES[c.type].L + 0.05;
-      for (const o of at.get(c.i)) if (o !== c && o.i === c.i && o.j === c.j && o.t > c.t && o.t - c.t < L + TYPES[o.type].L) return true;
-      const a = at.get(c.j);
-      if (a) for (const o of a) if (o.prev === c.i && o.i === c.j && 1 - c.t + o.t < L + TYPES[o.type].L) return true;
-      return false;
-    };
-    for (let k = this.cars.length - 1; k >= 0; k--) {
-      const c = this.cars[k];
-      if (!w.road[c.i]) { this.cars.splice(k, 1); continue; }
-      if (c.j < 0 || !w.road[c.j]) {
-        c.j = this.nextRoad(c.i, c.prev);
-        if (c.j < 0) { this.cars.splice(k, 1); continue; }
-      }
-      const cong = Math.max(game.congestion(c.i), game.congestion(c.j));
-      const slow = cong > 1 ? 1 / (1 + (cong - 1) * 2) : 1;
-      if (c.pull > 0 || hot.size) c.pull = clamp01(c.pull + (hot.has(c.i) ? 4 : -1.5) * dt * mult);
-      const t0 = c.t;
-      // 서로 물려 영영 서 있지 않도록 2초 넘게 막히면 잠깐 그냥 지나간다
-      if (c.pass > 0) c.pass -= dt * mult;
-      else if (mult && close(c)) { c.stuck = (c.stuck || 0) + dt; if (c.stuck < 2) continue; c.stuck = 0; c.pass = 1.5; }
-      else c.stuck = 0;
-      c.t += dt * c.speed * slow * mult * (ROAD_TYPES[w.road[c.i]].speed || 1) * (1 - c.pull * 0.75);
-      if (stop.size && stop.has(c.j) && !stop.has(c.i) && t0 <= hold) c.t = Math.min(c.t, hold);
-      while (c.t >= 1) {
-        c.t -= 1; c.prev = c.i; c.i = c.j; c.life--;
-        c.j = this.nextRoad(c.i, c.prev);
-        if (c.j < 0 || c.life <= 0) { this.cars.splice(k, 1); break; }
-      }
-    }
+  get cars() { return this.traffic ? this.traffic.list : []; }
+  // 차는 traffic.js 가 굴린다. focus = 보고 있는 곳 { x, y, r }(타일). 3D 는 자기 카메라 것을 넘긴다
+  updateCars(dt, simSpeed, focus = null, cap = this.q.cars) {
+    if (!focus) { const z = this.cam.z, a = this.cam.x / HW, b = this.cam.y / HH; focus = { x: (a + b) / 2, y: (b - a) / 2, r: Math.max(8, (this.cw / HW + this.ch / HH) / z / 4 + 2) }; }
+    this.traffic.update(dt, simSpeed, focus, cap);
   }
 
-  nextRoad(i, prev) {
-    const w = this.world, x = i % W, y = (i / W) | 0;
-    const opts = [];
-    let sum = 0;
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy;
-      if (!w.inb(nx, ny)) continue;
-      const j = w.idx(nx, ny);
-      if (!w.road[j] || j === prev || this.emergency.stop.has(j)) continue;
-      const wt = w.traffic[j] + 2;
-      opts.push([j, wt]); sum += wt;
-    }
-    if (!opts.length) return prev >= 0 && w.road[prev] ? prev : -1;
-    let r = Math.random() * sum;
-    for (const [j, wt] of opts) { r -= wt; if (r <= 0) return j; }
-    return opts[0][0];
-  }
-
-  carPos(c) {
-    const ax = (c.i % W) + 0.5, ay = ((c.i / W) | 0) + 0.5;
-    const bx = (c.j % W) + 0.5, by = ((c.j / W) | 0) + 0.5;
-    const dx = bx - ax, dy = by - ay;
-    const lane = 0.17 + 0.09 * (c.pull || 0);
-    return { x: ax + dx * c.t - dy * lane, y: ay + dy * c.t + dx * lane, dx, dy };
-  }
-
-  // 울트라: 차는 칸 c.i 안을 '들어온 변 → 나갈 변'으로 지나간다. 꺾을 때는 안쪽 모서리를 중심으로 한 원호를 그려
+  // 차는 칸 c.i 안을 '들어온 변 → 나갈 변'으로 지나간다. 꺾을 때는 안쪽 모서리를 중심으로 한 원호를 그려
   // 굽은 도로의 차선과 겹치고, 진행 방향(hx,hy)도 연속으로 돈다
-  carPose(c, ln = 0.17 + 0.09 * (c.pull || 0)) {
+  carPose(c, ln = c.ln) {
     const cx = (c.i % W) + 0.5, cy = ((c.i / W) | 0) + 0.5, t = c.t;
+    if (c.j < 0 && c.in >= 0) { const d = DIRS[c.in]; return { x: cx + d[0] * (t - 0.5) - d[1] * ln, y: cy + d[1] * (t - 0.5) + d[0] * ln, hx: d[0], hy: d[1] }; } // 맵 밖으로 나가는 차
     const ox = (c.j % W) + 0.5 - cx, oy = ((c.j / W) | 0) + 0.5 - cy;                       // 나갈 방향
     let ix = ox, iy = oy;                                                                   // 들어온 진행 방향
     if (c.prev >= 0) { ix = cx - ((c.prev % W) + 0.5); iy = cy - (((c.prev / W) | 0) + 0.5); }
@@ -1329,9 +1247,9 @@ export class Renderer {
 
   drawCar(g, c, Lt) {
     if (c.em) { this.emergency.draw(g, c, Lt); return; }
-    if (this.q.carDetail >= 3) { drawVehicle(this, g, c, this.carPose(c), Lt); return; }
-    const p = this.carPos(c);
-    drawVehicle(this, g, c, { x: p.x, y: p.y, hx: Math.sign(p.dx), hy: Math.sign(p.dy) }, Lt, true);
+    if (c.a < 1) g.globalAlpha = Math.max(0, c.a);
+    drawVehicle(this, g, c, this.carPose(c), Lt, this.q.carDetail < 3);
+    if (c.a < 1) g.globalAlpha = 1;
   }
 
   // ───────── 파티클 ─────────
@@ -1585,18 +1503,8 @@ export class Renderer {
     // 2) 객체 (대각선 깊이 순) — 보이는 대각선·열만 순회
     const carsAt = new Map();
     for (const c of this.cars) {
-      if (c.j < 0) continue;
-      if (Q.carDetail >= 3) { // 한 칸 안에서 들어온 변 → 나갈 변으로 움직이므로 항상 c.i 칸에 있다
-        if (!carsAt.has(c.i)) carsAt.set(c.i, []);
-        carsAt.get(c.i).push(c);
-        continue;
-      }
-      const key = c.t < 0.5 ? c.i : c.j;
-      const d = ((key % W) + ((key / W) | 0));
-      const di = ((c.i % W) + ((c.i / W) | 0));
-      const tile = d >= di ? key : c.i;
-      if (!carsAt.has(tile)) carsAt.set(tile, []);
-      carsAt.get(tile).push(c);
+      const a = carsAt.get(c.i);
+      if (a) a.push(c); else carsAt.set(c.i, [c]);
     }
     this.emergency.place(carsAt);
     const trainAt = z > 0.3 ? this.trains.carsByTile(Q.puffs && simSpeed ? { dt, emit: (a, b, c, d) => this.emit(a, b, c, d) } : null) : new Map();
@@ -2099,7 +2007,7 @@ export class Renderer {
     }
     if (b.burning) { this.smoky.blaze(b, sp, this.emergency.level(b)); return; }
     if (!sp.emit || b.abandoned || !(b.powered || !def)) return;
-    for (const [px, py, pz] of sp.emit) { if (!this.smoky.chance(4.6)) continue; const [ex, ey] = iso(b.x + px, b.y + py, pz); this.emit(ex, ey, b.type === 'coal' || b.type === 'factory' || !!(def && def.art && def.art.dark)); }
+    for (const [px, py, pz] of sp.emit) { if (!this.smoky.chance(3.6, b.type === 'coal' || b.type === 'factory')) continue; const [ex, ey] = iso(b.x + px, b.y + py, pz); this.emit(ex, ey, b.type === 'coal' || b.type === 'factory' || !!(def && def.art && def.art.dark)); }
   }
 
   drawBuilding(g, b, icons, Lt, alpha = 1) {
@@ -2171,7 +2079,7 @@ export class Renderer {
     const cl = 17 + Math.max(0, -shx), cr = 17 + Math.max(0, shx), ct = Math.max(20, 9 - shy), cb = 10 + Math.max(0, shy);
     const car = (m, c) => this.drawCar(m, c, Lt);
     if (carsAt) for (const [i, list] of carsAt) {
-      for (const c of list) { const p = c.em ? this.emergency.pose(c) : Q.carDetail >= 3 ? this.carPose(c) : this.carPos(c), [cx, cy] = iso(p.x, p.y), e = c.em ? (c.phase === 'work' ? (c.type === 'ladder' ? 46 : 16) : 12) : 0; O.add(i % W, (i / W) | 0, cx - cl - e, cy - ct - e, cx + cr + e, cy + cb + e, car, c); }
+      for (const c of list) { const p = c.em ? this.emergency.pose(c) : this.carPose(c), [cx, cy] = iso(p.x, p.y), e = c.em ? (c.phase === 'work' ? (c.type === 'ladder' ? 46 : 16) : 12) : 0; O.add(i % W, (i / W) | 0, cx - cl - e, cy - ct - e, cx + cr + e, cy + cb + e, car, c); }
     }
     for (const [i, list] of trainAt) {
       for (const c of list) { const [cx, cy] = iso(c.x, c.y); O.add(i % W, (i / W) | 0, cx - 74, cy - 60, cx + 74, cy + 44, (m) => this.trains.drawCar(m, c, Lt, Q.detail, v)); }

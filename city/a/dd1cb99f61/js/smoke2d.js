@@ -7,17 +7,17 @@ import { flameFrames, fireSpots, topOf, FRAMES, FW, FH } from './fx_art.js';
 const HW = TW / 2, HH = TH / 2, TAU = Math.PI * 2;
 const iso = (x, y, z = 0) => [(x - y) * HW, (x + y) * HH - z];
 const rnd = (a, b) => a + Math.random() * (b - a);
-const RATE = 4.6; // 굴뚝 하나가 1초에 내는 덩이 수
+const RATE = 3.6; // 굴뚝 하나가 1초에 내는 덩이 수
 
 export class Smoke {
   constructor() { this.clear(); }
-  clear() { this.list = []; this.dt = 0; this.want = 0; this.ease = 1; this.t = 0; }
+  clear() { this.burn = this.lit = 0; this.list = []; this.dt = 0; this.want = 0; this.ease = 1; this.t = 0; }
 
   // 프레임 시작: cap = 품질별 입자 상한
   update(dt, cap, wind = 1) {
     this.t += dt; this.dt = dt; this.cap = cap;
     // 지난 프레임에 뿜고 싶어 한 양이 상한을 넘으면 그 비율만큼 줄인다
-    const need = this.want * RATE * 4.2; this.ease += ((need > cap * 0.75 ? cap * 0.75 / need : 1) - this.ease) * 0.1; this.want = 0;
+    const need = this.want * RATE * 4.2; this.ease += ((need > cap * 0.75 ? cap * 0.75 / need : 1) - this.ease) * 0.1; this.want = 0; this.lit = this.burn; this.burn = 0;
     const L = this.list; let n = 0;
     for (const p of L) {
       p.t += dt;
@@ -32,15 +32,16 @@ export class Smoke {
     }
     L.length = n;
   }
-  chance(rate) { this.want += rate / RATE; return Math.random() < this.dt * rate * this.ease; }
+  // first: 불난 집과 발전소·공장 굴뚝은 솎지 않는다
+  chance(rate, first) { if (first) return Math.random() < this.dt * rate; this.want += rate / RATE; return Math.random() < this.dt * rate * this.ease; }
 
   add(k, x, y, o) {
     if (this.list.length >= this.cap * (o.must ? 1.3 : 1)) return;
-    this.list.push({ k, x, y, vx: o.vx || 0, vy: o.vy || 0, t: -(o.delay || 0), max: o.max, r: o.r, gr: o.gr, drag: o.drag ?? 0.32, g: o.g || 0, a: o.a ?? 1, wind: o.wind ?? rnd(8, 13), rot: Math.random() * TAU, vr: rnd(-0.35, 0.35), v: (Math.random() * 3) | 0, ph: Math.random() * TAU, floor: o.floor });
+    this.list.push({ k, x, y, vx: o.vx || 0, vy: o.vy || 0, t: -(o.delay || 0), max: o.max, r: o.r, gr: o.gr, drag: o.drag ?? 0.32, g: o.g || 0, a: o.a ?? 1, wind: o.wind ?? rnd(8, 13), rot: Math.random() * TAU, vr: rnd(-0.35, 0.35), v: (Math.random() * 3) | 0, ph: Math.random() * TAU, floor: o.floor, hold: o.hold || 0 });
   }
   // 굴뚝·배기·김
   puff(x, y, dark, big = 1) {
-    this.add(dark ? 'smoke' : 'white', x + rnd(-1, 1), y, { vx: rnd(1, 4), vy: -rnd(17, 25), r: rnd(2.4, 3.6) * big, gr: rnd(4.4, 6.4) * (0.6 + big * 0.4), max: rnd(3.2, 5) * (big < 0.6 ? 0.45 : 1), a: dark ? 0.62 : 0.6, must: big > 1 });
+    this.add(dark ? 'smoke' : 'white', x + rnd(-1, 1), y, { vx: rnd(1, 4), vy: -rnd(17, 25), r: rnd(2.4, 3.6) * big, gr: rnd(4.4, 6.4) * (0.6 + big * 0.4), max: rnd(3.2, 5) * (big < 0.6 ? 0.45 : 1), a: dark ? 0.85 : 0.6, hold: dark ? 1 : 0, must: dark || big > 1 });
   }
   // 건물이 무너지거나 헐린 자리의 먼지
   dust(x, y, w, h, kind) {
@@ -53,12 +54,13 @@ export class Smoke {
 
   // 불타는 건물에서 솟는 검은 연기와 불티
   blaze(b, sp, lv) {
+    this.burn++; const few = Math.min(1, 16 / Math.max(1, this.lit)); // 한꺼번에 많이 타면 집집마다 조금씩
     const S = this.spots(b, sp);
-    if (this.chance((4 + 2.4 * Math.min(4, b.w * b.h)) * (0.4 + 0.6 * lv))) {
-      const s = S[(Math.random() * S.length) | 0], [x, y] = iso(b.x + s.x, b.y + s.y, s.z + (s.wall ? 10 : 16));
-      this.add('smoke', x, y, { vx: rnd(2, 6), vy: -rnd(26, 40), r: rnd(5, 8) * (s.wall ? 0.7 : 1), gr: rnd(6, 9), max: rnd(3, 5.2), a: 0.8, must: true });
+    if (this.chance((7 + 3 * Math.min(4, b.w * b.h)) * (0.4 + 0.6 * lv) * few, true)) {
+      const s = S[(Math.random() * S.length) | 0], [x, y] = iso(b.x + s.x, b.y + s.y, s.z + (s.wall ? 10 : 13));
+      this.add('smoke', x, y, { vx: rnd(2, 6), vy: -rnd(28, 42), r: rnd(7, 10.5) * (s.wall ? 0.7 : 1), gr: rnd(6.5, 10), max: rnd(3, 5), a: 0.95, hold: 1, must: true });
     }
-    if (this.chance(5 * lv)) { const s = S[(Math.random() * S.length) | 0], [x, y] = iso(b.x + s.x, b.y + s.y, s.z + 6); this.add('ember', x + rnd(-6, 6), y, { vx: rnd(-8, 12), vy: -rnd(24, 52), r: rnd(0.5, 1.1), gr: 0, max: rnd(0.8, 1.9), drag: 0.4, must: true }); }
+    if (this.chance(6 * lv * few, true)) { const s = S[(Math.random() * S.length) | 0], [x, y] = iso(b.x + s.x, b.y + s.y, s.z + 6); this.add('ember', x + rnd(-6, 6), y, { vx: rnd(-8, 12), vy: -rnd(24, 52), r: rnd(0.5, 1.1), gr: 0, max: rnd(0.8, 1.9), drag: 0.4, must: true }); }
   }
   spots(b, sp) { const k = b.seed % 64, m = sp.fs || (sp.fs = {}); return m[k] || (m[k] = fireSpots(sp.boxes, b.w, b.h, k)); }
   static top(sp) { return sp.ztop === undefined ? (sp.ztop = topOf(sp.boxes)) : sp.ztop; }
@@ -70,7 +72,7 @@ export class Smoke {
     g.globalCompositeOperation = 'lighter'; g.globalAlpha = alpha * (0.2 + 0.4 * night) * lv; g.drawImage(A.glow, cx - R, cy - R * 0.8, R * 2, R * 1.6);
     g.globalCompositeOperation = op;
     for (let k = 0; k < S.length; k++) {
-      const s = S[k], [x, y] = iso(b.x + s.x, b.y + s.y, s.z), f = F[Math.floor(t * 21 + k * 7.3 + b.seed) % FRAMES], q = s.s * size * (0.3 + 0.7 * lv) * (0.93 + 0.07 * Math.sin(t * 9 + k * 2)), w = FW * 0.47 * q, h = FH * 0.43 * q;
+      const s = S[k], [x, y] = iso(b.x + s.x, b.y + s.y, s.z), f = F[Math.floor(t * 21 + k * 7.3 + b.seed) % FRAMES], q = s.s * size * (0.3 + 0.7 * lv) * (0.93 + 0.07 * Math.sin(t * 9 + k * 2)), w = FW * 0.76 * q, h = FH * 0.4 * q;
       g.globalAlpha = alpha * 0.96;
       if (k & 1) g.drawImage(f, x - w / 2, y - h * 0.94, w, h); else { g.save(); g.translate(x, 0); g.scale(-1, 1); g.drawImage(f, -w / 2, y - h * 0.94, w, h); g.restore(); }
     }
@@ -84,7 +86,7 @@ export class Smoke {
       if (p.t < 0 || p.x + p.r < v.x0 || p.x - p.r > v.x1 || p.y + p.r < v.y0 || p.y - p.r > v.y1) continue;
       const u = p.t / p.max;
       if (p.k === 'ember') { g.setTransform(M); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 1 - u; g.fillStyle = u < 0.4 ? '#ffd27a' : '#ff7a2c'; g.beginPath(); g.arc(p.x, p.y, p.r, 0, TAU); g.fill(); g.globalCompositeOperation = 'source-over'; continue; }
-      const a = p.a * Math.min(1, u * 9) * (1 - u) ** 1.25, c = Math.cos(p.rot) * p.r / 64, s = Math.sin(p.rot) * p.r / 64;
+      const a = p.a * Math.min(1, u * 9) * (p.hold ? 1 - Math.max(0, (u - 0.25) / 0.75) ** 1.5 : (1 - u) ** 1.25), c = Math.cos(p.rot) * p.r / 64, s = Math.sin(p.rot) * p.r / 64;
       if (a < 0.012) continue;
       g.setTransform(M.a * c, M.d * s, -M.a * s, M.d * c, M.a * p.x + M.e, M.d * p.y + M.f);
       // 밤에는 밤빛에 잠긴 어두운 판을 겹쳐 하얗게 뜨지 않게 한다

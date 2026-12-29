@@ -964,21 +964,26 @@ export class UI {
   }
 
   // at 이 있으면 누를 수 있는 알림: 누르면 그 위치로 이동한다 (누를 시간이 있게 더 오래 띄운다)
-  toast(text, kind = 'info', at = null) {
-    const box = $('toasts');
-    const el = document.createElement(at ? 'button' : 'div');
-    el.className = `toast ${kind}${at ? ' go' : ''}`;
-    el.textContent = at ? `${text} · 눌러서 이동 ›` : text;
-    if (at) {
-      el.type = 'button';
-      el.onclick = () => { this.app.jumpTo(at); el.remove(); };
-    }
-    box.appendChild(el);
-    // 넘치면 누를 수 없는 알림부터 지운다
-    while (box.children.length > (this.mobile ? 3 : 5)) (box.querySelector('.toast:not(.go)') || box.firstChild).remove();
+  // 같은 일(group.id)이나 같은 글이 잇달아 오면 새 줄을 쌓지 않고 떠 있는 알림의 수만 늘린다.
+  // 끊이지 않는 일이면 12초까지만 띄우고, 그 뒤 25초 동안은 모아만 뒀다가 한 번에 알린다
+  toast(text, kind = 'info', at = null, group = null) {
+    const box = $('toasts'), now = performance.now(), key = (group && group.id) || text, live = (this.toasts ||= new Map()), n = group ? group.n : 1;
+    let o = live.get(key);
+    if (o && !o.el.isConnected && now - o.end >= (group ? 25000 : 0)) { live.delete(key); o = o.held && group ? { held: o.held } : null; }
+    if (o && o.el && !o.el.isConnected) { o.held = (o.held || 0) + n; return; } // 방금까지 떠 있던 일: 모아 둔다
+    const line = (e) => { const t = group ? group.text(e.n) : e.n > 1 ? `${text} ×${e.n}` : text; e.el.textContent = e.at ? `${t} · 눌러서 이동 ›` : t; };
     const life = at ? 8000 : kind === 'milestone' ? 5800 : 4000;
-    setTimeout(() => el.classList.add('out'), life - 600);
-    setTimeout(() => el.remove(), life);
+    const arm = (e) => { clearTimeout(e.t1); clearTimeout(e.t2); const left = Math.max(1200, Math.min(life, e.born + (group ? 12000 : 20000) - now));
+      e.t1 = setTimeout(() => e.el.classList.add('out'), left - 600); e.t2 = setTimeout(() => { e.end = performance.now(); e.el.remove(); }, left); };
+    if (o && o.el) { o.n += n; o.at = at || o.at; line(o); if (!o.el.classList.contains('out')) arm(o); return; }
+    const el = document.createElement(at ? 'button' : 'div'), e = { el, n: n + ((o && o.held) || 0), at, born: now, end: 0 };
+    el.className = `toast ${kind}${at ? ' go' : ''}`;
+    if (at) { el.type = 'button'; el.onclick = () => { this.app.jumpTo(e.at); e.end = performance.now(); el.remove(); }; }
+    line(e); live.set(key, e); box.appendChild(el); arm(e);
+    if (live.size > 60) for (const [k, v] of live) if (!v.el.isConnected && now - v.end > 25000) live.delete(k);
+    // 넘치면 누를 수 없는 알림부터 지운다. 3D 로 구경할 때는 두 줄까지만
+    const max = document.body.classList.contains('v3d') ? 2 : this.mobile ? 3 : 5;
+    while (box.children.length > max) { const x = box.querySelector('.toast:not(.go)') || box.firstChild; for (const v of live.values()) if (v.el === x) v.end = now; x.remove(); }
     if (kind === 'milestone') this.app.sfx('milestone');
   }
 

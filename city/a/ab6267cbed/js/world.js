@@ -72,16 +72,17 @@ export function shapeBuilding(b) {
 //  · 도로·선로·시설·구역 건물을 그 위에 지으면 그 칸의 잔해가 치워진다 · 철거 도구로도 치운다
 //  · 구역이 남아 있는 자리는 REBUILD 일이 지나면 새 건물이 들어선다 (sim.js growth)
 // 렌더러가 건물과 똑같이 다룰 수 있게 같은 필드 이름을 쓴다. lean: 큰 건물의 일부만 치우고 남은 낮은 돌무더기
-export const REBUILD = 14, RUIN_COST = 3;
+// hit: 얼마나 세게 맞았나. 0 = 불타 무너짐, 1 = 폭발에 무너짐, 2 = 한가운데에서 납작해짐 (sprites_ruin.js 가 모양을 고른다)
+export const REBUILD = 14, RUIN_COST = 3, HEAL = 30; // HEAL: 그을린 땅이 한 단계 아무는 데 걸리는 날
 export function shapeRuin(r) {
   return {
     ruin: true, id: 0, type: r.type || '', x: r.x, y: r.y, w: r.w, h: r.h, level: r.level || 1, zone: r.zone || 0, seed: r.seed || 0,
-    age: r.age || 0, burnt: r.burnt ? 1 : 0, lean: r.lean ? 1 : 0, powered: false, watered: false, abandoned: false, burning: 0, door: 0, def: null, _sp: null, _spk: -1,
+    age: r.age || 0, burnt: r.burnt ? 1 : 0, lean: r.lean ? 1 : 0, hit: r.hit || 0, powered: false, watered: false, abandoned: false, burning: 0, door: 0, def: null, _sp: null, _spk: -1,
   };
 }
-const packRuins = (list) => list.map((r) => [r.x, r.y, r.w, r.h, r.type, r.level, r.zone, r.seed % 1000, Math.min(r.age, 9999), r.burnt + r.lean * 2]);
+const packRuins = (list) => list.map((r) => [r.x, r.y, r.w, r.h, r.type, r.level, r.zone, r.seed % 1000, Math.min(r.age, 9999), r.burnt + r.lean * 2 + r.hit * 4]);
 const unpackRuins = (list) => (Array.isArray(list) ? list : []).filter((a) => Array.isArray(a) && [0, 1, 2, 3].every((k) => Number.isInteger(a[k])) && a[2] > 0 && a[3] > 0)
-  .map(([x, y, w, h, type, level, zone, seed, age, f]) => shapeRuin({ x, y, w, h, type, level, zone, seed, age, burnt: f & 1, lean: f & 2 }));
+  .map(([x, y, w, h, type, level, zone, seed, age, f]) => shapeRuin({ x, y, w, h, type, level, zone, seed, age, burnt: f & 1, lean: f & 2, hit: Math.min(2, (f >> 2) & 3) }));
 
 export function packBuildings(list) {
   const bk = [], at = new Map();
@@ -126,6 +127,7 @@ export function expandWorldData(d, nW, nH = nW) {
     f.terrain[i] = at(d.terrain, o); f.tree[i] = at(d.tree, o); f.road[i] = at(d.road, o); f.zone[i] = at(d.zone, o);
     f.rail[i] = d.rail ? at(d.rail, o) : 0;
     f.shade[i] = d.shade[o] / 99;
+    if (d.burn) f.burn[i] = at(d.burn, o);
   }
   const lay = (i, isRail) => {
     if (isRail) f.rail[i] = 1; else f.road[i] = ROAD.HIGHWAY;
@@ -140,9 +142,11 @@ export function expandWorldData(d, nW, nH = nW) {
     }
     for (let y = 0; y < oH; y++) if (has(oW - 1, y)) for (let x = oW; x < nW; x++) lay((y + dy) * nW + x, isRail);
   }
+  f.burnt = !!d.burn;
   const out = f.serialize();
   const list = (d.bk ? unpackBuildings(d) : d.buildings).map((b) => ({ ...b, y: b.y + dy }));
   Object.assign(out, packBuildings(list), { highwayY: d.highwayY + dy, nextId: d.nextId });
+  if (d.craters) out.craters = d.craters.map((c) => [c[0], c[1] + dy * 100, c[2]]);
   if (d.ruins) out.ruins = d.ruins.map((r) => [r[0], r[1] + dy, ...r.slice(2)]);
   return { data: out, dx: 0, dy };
 }
@@ -163,6 +167,9 @@ export class World {
     this.buildings = [];
     this.ruins = [];                       // 무너진 건물 (shapeRuin)
     this.ruinAt = new Array(N).fill(null);
+    this.burn = new Uint8Array(N);         // 폭격·화재로 그을린 정도 0~9, +16 = 끊긴 길의 아스팔트 조각
+    this.craters = [];                     // 구덩이 { x, y, r } (칸 단위, 가운데)
+    this.burnt = false; this.burnVersion = 0;
     this.fell = [];                        // 방금 무너지거나 철거된 자리 [x, y, w, h, 종류]: 화면이 먼지를 일으키고 비운다 (저장하지 않음)
     this.nextId = 1;
     // 계산 값
@@ -297,7 +304,7 @@ export class World {
       if (!this.inb(x, y)) continue;
       const i = this.idx(x, y);
       if (!this.canRoad(i, type)) continue;
-      this.road[i] = type; this.tree[i] = 0; this.zone[i] = 0; this.takeRuin(i); n++;
+      this.road[i] = type; this.tree[i] = 0; this.zone[i] = 0; this.takeRuin(i); this.unscar(i); n++;
     }
     if (n) { this.version++; this.structVersion++; }
     return n;
@@ -427,7 +434,7 @@ export class World {
       if (!this.inb(x, y)) continue;
       const i = this.idx(x, y);
       if (!this.canRail(i)) continue;
-      this.rail[i] = 1; this.tree[i] = 0; this.zone[i] = 0; this.takeRuin(i); n++;
+      this.rail[i] = 1; this.tree[i] = 0; this.zone[i] = 0; this.takeRuin(i); this.unscar(i); n++;
     }
     if (n) { this.version++; this.structVersion++; }
     return n;
@@ -485,7 +492,7 @@ export class World {
     });
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
       const i = this.idx(x + dx, y + dy);
-      this.takeRuin(i);
+      this.takeRuin(i); this.unscar(i);
       this.bld[i] = b; this.tree[i] = 0;
       if (def) this.zone[i] = 0;
     }
@@ -511,12 +518,62 @@ export class World {
   dust(x, y, w, h, kind) { if (this.fell.length < 40) this.fell.push([x, y, w, h, kind]); }
 
   // 건물이 파괴됐다: 없애고 잔해를 남긴다
-  wreck(b, burnt = true) {
+  wreck(b, burnt = true, hit = 0) {
     this.removeBuilding(b);
-    const r = shapeRuin({ type: b.def ? b.type : '', x: b.x, y: b.y, w: b.w, h: b.h, level: b.level, zone: b.zone, seed: b.seed % 1000, burnt });
-    this.addRuin(r);
+    const r = shapeRuin({ type: b.def ? b.type : '', x: b.x, y: b.y, w: b.w, h: b.h, level: b.level, zone: b.zone, seed: b.seed % 1000, burnt, hit });
+    this.addRuin(r); this.charRuin(r);
     this.dust(b.x, b.y, b.w, b.h, 'fall');
     return r;
+  }
+  // ───────── 그을린 땅과 구덩이 ─────────
+  // 잔해 밑과 바로 둘레는 탄 자국이 남는다
+  charRuin(r) {
+    for (let y = r.y - 1; y <= r.y + r.h; y++) for (let x = r.x - 1; x <= r.x + r.w; x++) {
+      if (!this.inb(x, y)) continue;
+      const inX = x >= r.x && x < r.x + r.w, inY = y >= r.y && y < r.y + r.h;
+      this.char(this.idx(x, y), inX && inY ? (r.burnt ? 6 : 3) : (inX || inY) && r.burnt ? 2 : 0);
+    }
+    this.burnVersion++;
+  }
+  char(i, v, road) {
+    if (this.terrain[i] === TERRAIN.WATER || !(v > 0) && !road) return;
+    this.burn[i] = Math.max(this.burn[i] & 15, Math.min(9, Math.round(v))) | (this.burn[i] & 16) | (road ? 16 : 0); this.burnt = true;
+  }
+  // 구덩이를 판다. 남아 있는 건물·길·물에 걸치면 그만큼 줄이고, 그래도 좁으면 파지 않는다. 그 안의 잔해는 흔적 없이 사라진다
+  addCrater(x, y, r) {
+    const near = (f) => { const C = Math.ceil(r + 1); for (let ty = Math.floor(y) - C; ty <= y + C; ty++) for (let tx = Math.floor(x) - C; tx <= x + C; tx++) if (this.inb(tx, ty)) f(this.idx(tx, ty), tx, ty); };
+    near((i, tx, ty) => { if (this.bld[i] || this.road[i] || this.rail[i] || this.terrain[i] === TERRAIN.WATER) r = Math.min(r, Math.hypot(Math.max(tx - x, 0, x - tx - 1), Math.max(ty - y, 0, y - ty - 1)) * 0.96); });
+    if (r < 0.4) return false;
+    near((i, tx, ty) => { if (Math.hypot(tx + 0.5 - x, ty + 0.5 - y) < r) { this.takeRuin(i); this.tree[i] = 0; this.char(i, 9); this.burn[i] &= 15; } });
+    this.craters = this.craters.filter((c) => Math.hypot(c.x - x, c.y - y) > Math.max(r, c.r) * 0.8 || c.r > r * 1.5);
+    this.craters.push({ x, y, r }); if (this.craters.length > 60) this.craters.shift();
+    this.burnt = true; this.burnVersion++; this.version++;
+    return true;
+  }
+  // 그 자리에 무언가를 지었다: 자국을 지우고, 걸린 구덩이는 메운다
+  unscar(i) {
+    if (!this.burnt) return;
+    const x = i % W, y = (i / W) | 0, n = this.craters.length;
+    if (this.burn[i]) { this.burn[i] = 0; this.burnVersion++; }
+    if (n) { this.craters = this.craters.filter((c) => Math.hypot(Math.max(x - c.x, 0, c.x - x - 1), Math.max(y - c.y, 0, c.y - y - 1)) >= c.r); if (this.craters.length < n) this.burnVersion++; }
+  }
+  // 세월이 지나면 풀이 다시 덮는다 (HEAL 일마다 한 단계). 잔해가 남은 자리는 그대로
+  heal() {
+    if (!this.burnt) return;
+    let any = 0;
+    for (let i = 0; i < this.N; i++) { const v = this.burn[i] & 15; if (!v) continue; if (this.ruinAt[i] && v <= (this.ruinAt[i].burnt ? 5 : 2)) { any++; continue; } this.burn[i] = v > 1 ? (v - 1) | (this.burn[i] & 16) : 0; if (v > 1) any++; }
+    this.craters = this.craters.filter((c) => this.burn[this.idx(c.x | 0, c.y | 0)] & 15);
+    this.burnt = any > 0 || this.craters.length > 0; this.burnVersion++; this.version++;
+  }
+  // 자국이 없던 때 저장한 도시: 불타 무너진 잔해가 몰린 곳일수록 둘레 땅도 탔다고 본다
+  guessBurn() {
+    const f = new Float32Array(this.N);
+    for (const r of this.ruins) {
+      if (!r.burnt || r.lean) continue;
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2, R = 2.6 + Math.max(r.w, r.h) / 2, k = 2.1 * Math.sqrt(r.w * r.h);
+      for (let y = Math.max(0, Math.floor(cy - R)); y < Math.min(H, cy + R); y++) for (let x = Math.max(0, Math.floor(cx - R)); x < Math.min(W, cx + R); x++) { const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / R; if (d < 1) f[y * W + x] += k * (1 - d * d); }
+    }
+    for (let i = 0; i < this.N; i++) if (f[i] >= 0.5 && !this.road[i] && !this.rail[i] && !this.bld[i]) this.char(i, Math.min(8, f[i]));
   }
   addRuin(r) {
     for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) { const i = this.idx(x, y); this.takeRuin(i); this.ruinAt[i] = r; this.tree[i] = 0; }
@@ -570,7 +627,7 @@ export class World {
       if (b) { if (!seen.has(b)) { seen.add(b); this.clearZone(b); this.removeBuilding(b); this.dust(b.x, b.y, b.w, b.h, 'doze'); n++; } }
       else if (this.road[i] && !this.isFixed(i)) { this.road[i] = 0; n++; }
       else if (this.rail[i]) { this.rail[i] = 0; n++; }
-      else if (this.takeRuin(i)) { this.dust(x, y, 1, 1, 'doze'); n++; }
+      else if (this.takeRuin(i)) { if (this.burn[i]) { this.burn[i] = Math.min(3, this.burn[i] & 15); this.burnVersion++; } this.dust(x, y, 1, 1, 'doze'); n++; }
       else if (this.tree[i]) { this.tree[i] = 0; n++; }
       else if (zoned) n++;
       this.zone[i] = 0;
@@ -587,7 +644,8 @@ export class World {
       terrain: enc(this.terrain), tree: enc(this.tree), road: enc(this.road), zone: enc(this.zone), rail: enc(this.rail),
       shade: Array.from(this.shade, (v) => Math.round(v * 99)),
       ...packBuildings(this.buildings), nextId: this.nextId,
-      ...(this.ruins.length ? { ruins: packRuins(this.ruins) } : {}), // 잔해가 없으면 예전과 똑같은 저장본
+      ...(this.ruins.length ? { ruins: packRuins(this.ruins) } : {}),
+      ...(this.burnt ? { burn: Array.from(this.burn, (v) => String.fromCharCode(48 + v)).join(''), craters: this.craters.map((c) => [Math.round(c.x * 100), Math.round(c.y * 100), Math.round(c.r * 100)]) } : {}), // 잔해가 없으면 예전과 똑같은 저장본
     };
   }
 
@@ -608,9 +666,15 @@ export class World {
     }
     for (const r of unpackRuins(d.ruins)) { // 맵 밖이거나 다른 것과 겹치는 잔해는 버린다
       let ok = r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H;
-      for (let y = r.y; ok && y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) { const i = w.idx(x, y); if (w.bld[i] || w.road[i] || w.rail[i] || w.ruinAt[i] || w.terrain[i] === TERRAIN.WATER) { ok = false; break; } }
+      for (let y = r.y; ok && y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) { const i = w.idx(x, y); if (w.bld[i] || w.road[i] || w.rail[i] || w.ruinAt[i]) { ok = false; break; } }
       if (ok) w.addRuin(r);
     }
+    if (typeof d.burn === 'string' && d.burn.length === w.N) {
+      for (let i = 0; i < w.N; i++) { const v = d.burn.charCodeAt(i) - 48; if (v > 0 && v < 32 && w.terrain[i] !== TERRAIN.WATER) { w.burn[i] = Math.min(9, v & 15) | (v & 16); w.burnt = true; } }
+      for (const c of Array.isArray(d.craters) ? d.craters : []) if (Array.isArray(c) && c.length === 3 && c.every(Number.isFinite) && c[2] > 0 && c[2] < 1000 && w.inb(Math.floor(c[0] / 100), Math.floor(c[1] / 100))) w.craters.push({ x: c[0] / 100, y: c[1] / 100, r: c[2] / 100 });
+    } else if (w.ruins.length) w.guessBurn();
+    for (const r of w.ruins) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) w.char(w.idx(x, y), r.burnt ? 5 : 2);
+    w.burnVersion++;
     w.touched.length = 0;
     w.nextId = d.nextId;
     w.version++; w.structVersion++;

@@ -90,7 +90,7 @@ export class Strikes {
     if (this.fx3) {
       this.fx3.boom(tx, ty, S, water, land);
       if (big) { this.shake = 1; this.flash = water ? 0.5 : 0.8; } else if (S > 0.4) this.shake = Math.max(this.shake, 0.3);
-      if (land) this.marks.push({ x, y, r: (water ? 0 : 104) * S, rot: Math.random() * TAU, t: 0, max: big ? 60 : 25 }); if (this.marks.length > 24) this.marks.shift();
+      if (land) this.marks.push({ x, y, r: (water ? 0 : 104) * S, rot: Math.random() * TAU, t: 0, max: big ? 9 : 25 }); if (this.marks.length > 24) this.marks.shift();
       return;
     }
     this.lights.push({ x, y, r: 330 * S, t: 0, max: 1.9 * Math.sqrt(S) });
@@ -101,7 +101,7 @@ export class Strikes {
       this.rings.push({ x, y: y - 10, r: 150 * S, t: 0, max: 0.4, dome: true });
       this.shake = 1; this.flash = water ? 0.5 : 0.8;
     } else if (S > 0.4) this.shake = Math.max(this.shake, 0.3);
-    if (land) this.marks.push({ x, y, r: (water ? 0 : 104) * S, rot: Math.random() * TAU, t: 0, max: big ? 60 : 25 });
+    if (land) this.marks.push({ x, y, r: (water ? 0 : 104) * S, rot: Math.random() * TAU, t: 0, max: big ? 9 : 25 });
     if (this.marks.length > 24) this.marks.shift();
     const q = Math.sqrt(S);
     if (!water || !big) {
@@ -133,10 +133,10 @@ export class Strikes {
   nuke(tx, ty, water = false) {
     const [x, y] = iso(tx, ty), n = (k) => this.count(k), sm = water ? 'ash' : 'smoke', dust = water ? 'mist' : 'dust';
     this.flash = 2.8; this.shake = 1.25; this.long = true;
-    if (this.fx3) { this.fx3.nuke(tx, ty, water); this.marks.push({ x, y, r: water ? 0 : 520, rot: Math.random() * TAU, t: 0, max: 120 }); return; }
+    if (this.fx3) { this.fx3.nuke(tx, ty, water); this.marks.push({ x, y, r: water ? 0 : 520, rot: Math.random() * TAU, t: 0, max: 14 }); return; }
     this.lights.push({ x, y, r: 1500, t: 0, max: 5.5 }, { x, y: y - 60, r: 820, t: 0, max: 0.9, hot: true });
     this.rings.push({ x, y, r: 1120, t: 0, max: 2.6, w: 34, c: water ? '226,244,255' : '255,236,204' }, { x, y, r: 1300, t: -0.35, max: 3.4, w: 12, c: '255,255,255' }, { x, y: y - 20, r: 560, t: 0, max: 0.9, dome: true });
-    this.marks.push({ x, y, r: water ? 0 : 520, rot: Math.random() * TAU, t: 0, max: 120 });
+    this.marks.push({ x, y, r: water ? 0 : 520, rot: Math.random() * TAU, t: 0, max: 14 });
     const ring = (k, f) => { const m = n(k); for (let i = 0; i < m; i++) f((i / m) * TAU + rnd(-0.08, 0.08)); };
     // 땅을 휩쓰는 먼지 폭풍 (가장 먼저 그려 구름 아래에 깔린다)
     ring(80, (a) => { const v = rnd(430, 760); this.puff(dust, x + Math.cos(a) * 40, y + Math.sin(a) * 20, Math.cos(a) * v, Math.sin(a) * v * 0.5 - rnd(0, 16), { r: rnd(28, 48), gr: rnd(24, 40), max: rnd(3, 5.4), drag: 1.15, a: 0.8 }); });

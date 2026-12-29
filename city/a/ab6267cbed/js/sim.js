@@ -1,7 +1,7 @@
 // 도시 시뮬레이션: 네트워크, 유틸리티, 커버리지, 오염, 지가, 교통, 수요, 성장, 경제, 이벤트
 import { NAME } from './brand.js';
 import { W, H, TERRAIN, ROAD, ZONE_REACH, ROAD_TYPES, ZONE_STATS, BUILDINGS, MILESTONES, MILESTONES_V1, START_MONEY, CITY_PROBLEMS, isHW, TOLL, RAIL, APT } from './config.js';
-import { World, DIRS, REBUILD } from './world.js';
+import { World, DIRS, REBUILD, HEAL } from './world.js';
 import { crisisFactor, crisisTick } from './disaster.js';
 import { MUTINY, startMutiny, startGrand, rollMutiny } from './mutiny.js';
 import { ensureNation, nationTick, nationStats } from './nation.js';
@@ -862,6 +862,7 @@ export class Game {
     const w = this.world, s = this.stats;
     let changed = false;
     for (const r of w.ruins) r.age++;
+    if (w.burnt && this.state.day % HEAL === 0) w.heal();
     const put = [], lost = [], left = []; // 큰불에서는 알림을 건물마다 띄우지 않고 하루에 한 번으로 묶는다
     for (const b of [...w.buildings]) {
       b.age++;

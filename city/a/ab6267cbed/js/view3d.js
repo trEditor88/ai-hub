@@ -9,6 +9,7 @@ import { TYPES as CAR } from './vehicles.js';
 import { Cars3D } from './v3d_cars.js';
 import { Movers3D } from './v3d_movers.js';
 import { joins } from './traffic.js';
+import { CRATER_GLSL, MAX3D, craterUniforms } from './scars.js';
 import { Bridges } from './v3d_bridge.js';
 import { Street3D } from './v3d_street.js';
 import { Rain3D } from './v3d_rain.js';
@@ -137,6 +138,8 @@ void main(){ vW = aP.xzy; // z = 높이: 땅은 0, 다리 상판은 v3d_bridge.j
 //   a = 구역(2비트) | 선로 4 | 건물 8 | 나무 16 | 시설 부지 32 | 무너진 자리 64
 // 부드러운 정보(uSoft, 1칸 = 2텍셀, 선형 보간): r = 지형 명암, g = 물(둥근 해안선), b = 건물 둘레 그늘, a = 수심
 const GROUND_FS = COMMON + `
+${CRATER_GLSL}
+uniform float uCrF[${MAX3D}];
 uniform sampler2D uMap, uSoft, uExt; uniform vec2 uSize; uniform float uExtM, uDeck;
 in vec3 vW; out vec4 o;
 ivec4 tile(ivec2 t){ return ivec4(texelFetch(uMap, clamp(t, ivec2(0), ivec2(uSize) - 1), 0) * 255. + .5); }
@@ -193,6 +196,19 @@ void main(){
   float wet = soft.g;
   vec3 alb = mix(grass, sand, smoothstep(.16, .40, wet + (n2 - .5) * .12));
   if (uDeck > .5) alb = vec3(.55, .54, .52) * (.9 + .2 * n3);
+  float burn = outside || uDeck > .5 ? 0. : texture(uBurn, p / uSize).r;
+  bool scar = burn > .01 && !lot && !bld && road == 0 && !rail && terr != 1;
+  if (scar) { // 그을린 땅: 풀이 듬성듬성 죽은 흙 → 까맣게 탄 재. 끊긴 길에는 깨진 아스팔트
+    float k = burn + (n2 - .47) * .45 + (n1 - .5) * .2;
+    alb = mix(alb, mix(vec3(.40, .34, .25), vec3(.15, .13, .115), smoothstep(.35, .85, k)) * (.78 + .44 * n3), smoothstep(.03, .32, k));
+    float ash = smoothstep(.60, .78, vnoise(p * 2.1 + 90.) + (n3 - .5) * .25); alb = mix(alb, vec3(.42, .40, .37), ash * .4 * smoothstep(.4, .8, burn));
+    if ((d.a & 128) != 0) { // 조각마다 있고 없고가 다른 깨진 판 (보로노이)
+      vec2 g = p * 4.2, id = floor(g), bc = id; float d1 = 9., d2 = 9.;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = id + vec2(i, j), h = c + .5 + (vec2(hash(c + 3.), hash(c + 8.)) - .5) * .8 - g; float e = dot(h, h); if (e < d1) { d2 = d1; d1 = e; bc = c; } else if (e < d2) d2 = e; }
+      float gap = sqrt(d2) - sqrt(d1), has = step(hash(bc + 21.), .62) * smoothstep(.05, .10, gap) * min(1., burn * 3.);
+      alb = mix(alb, vec3(.20, .205, .215) * (.75 + .5 * hash(bc + 5.)) * (.85 + .3 * n3), has * .85 * (1. - .5 * smoothstep(.05, .2, px)));
+    }
+  }
   if (lot) alb = mix(alb, vec3(.62, .61, .58), .85);
   else if (bld) alb = mix(alb, zone == 2 ? vec3(.60, .62, .64) : zone == 3 ? vec3(.56, .52, .45) : vec3(.46, .60, .30), zone == 1 ? .55 : .8);
   else if (zone > 0) { // 건물이 아직 없는 구역: 풀이 듬성듬성한 빈터. 필지 경계만 옅게
@@ -200,9 +216,9 @@ void main(){
     alb = mix(alb, mix(vec3(.50, .44, .32), vec3(.60, .55, .43), n3), bare * .75);
     alb = mix(alb, vec3(.42, .40, .33), smoothstep(.455, .485, e) * .35 * (1. - smoothstep(.03, .12, px)));
   }
-  if (ruin) alb = mix(alb, mix(vec3(.20, .17, .15), vec3(.40, .36, .31), smoothstep(.3, .75, n2 + (n3 - .5) * .3)), .9); // 그을린 흙과 부스러기
   float ao = 1. - .42 * smoothstep(.05, .75, soft.b) * (bld ? .5 : 1.);
   vec3 n = vec3(0., 1., 0.); float water = 0., spec = 0., track = 1.;
+  if (scar) { vec3 e = normalize(uCam - vW); vec2 dh = e.xz / max(e.y, .08); for (int k = 0; k < uCrN; k++) crater(uCr[k], uCrF[k], p, dh, uSun, n2, n3, alb, n, ao); }
 
   if (road > 0) {
     bool hw = road == 3 || road == 6;
@@ -461,7 +477,7 @@ export class View3D {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.sTex, 0);
     gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.mapTex = gl.createTexture(); this.softTex = gl.createTexture();
+    this.mapTex = gl.createTexture(); this.softTex = gl.createTexture(); this.burnTex = gl.createTexture(); this.crU = new Float32Array(MAX3D * 4); this.crF = new Float32Array(MAX3D);
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
     this.canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.gl = null; this.chunks.clear(); this.world = null; this.init(); });
     return true;
@@ -480,7 +496,9 @@ export class View3D {
     for (const c of this.chunks.values()) this.freeChunk(c);
     this.chunks.clear(); this.queue = []; this.emitters = null; this.fx.reset();
     this.world = world; this.mw = W; this.mh = H; this.ver = -1;
-    this.mapData = new Uint8Array(W * H * 4); this.softData = new Uint8Array(W * H * 16);
+    this.mapData = new Uint8Array(W * H * 4); this.softData = new Uint8Array(W * H * 16); this.burnData = new Uint8Array(W * H);
+    gl.bindTexture(gl.TEXTURE_2D, this.burnTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     for (const [tex, w, h, filter] of [[this.mapTex, W, H, gl.NEAREST], [this.softTex, W * 2, H * 2, gl.LINEAR]]) {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -508,10 +526,12 @@ export class View3D {
       d[o] = w.terrain[i] | (diag << 2) | (cnt[i] >= 3 ? 64 : 0);
       d[o + 1] = road | (w.wLen[i] ? ((w.wAxis[i] === 1 ? 0 : 1) << 3) | (clamp(2 * w.wPos[i] - w.wLen[i] + 8, 1, 15) << 4) : 0);
       d[o + 2] = (road ? R.roadMask(x, y) : 0) | ((w.rail[i] ? R.railMask(x, y) : 0) << 4);
-      d[o + 3] = (b ? (b.zone || 0) & 3 : w.zone[i] & 3) | (w.rail[i] ? 4 : 0) | (b ? 8 : 0) | (w.tree[i] ? 16 : 0) | (b && b.def ? 32 : 0) | (w.ruinAt[i] ? 64 : 0);
+      d[o + 3] = (b ? (b.zone || 0) & 3 : w.zone[i] & 3) | (w.rail[i] ? 4 : 0) | (b ? 8 : 0) | (w.tree[i] ? 16 : 0) | (b && b.def ? 32 : 0) | (w.ruinAt[i] ? 64 : 0) | (w.burn[i] & 16 ? 128 : 0);
+      this.burnData[i] = (w.burn[i] & 15) * 28;
       wat[i] = w.terrain[i] === TERRAIN.WATER ? 1 : 0;
       occ[i] = b ? 1 : 0;
     }
+    gl.bindTexture(gl.TEXTURE_2D, this.burnTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RED, gl.UNSIGNED_BYTE, this.burnData);
     gl.bindTexture(gl.TEXTURE_2D, this.mapTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, d);
     // 부드러운 정보: 2배 해상도에서 번지게 해 둥근 해안선·수심·건물 둘레 그늘을 만든다
@@ -785,6 +805,8 @@ export class View3D {
     common(this.pGround);
     gl.uniform1i(this.pGround.u('uMap'), 1); gl.uniform1i(this.pGround.u('uSoft'), 2); gl.uniform2f(this.pGround.u('uSize'), W, H);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.land.tex); gl.uniform1i(this.pGround.u('uExt'), 5); gl.uniform1f(this.pGround.u('uExtM'), this.land.M); gl.uniform1f(this.pGround.u('uDeck'), 0);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.burnTex); gl.uniform1i(this.pGround.u('uBurn'), 6);
+    { const n = craterUniforms(this.world, this.cam.x, this.cam.z, this.crU, this.crF); gl.uniform1i(this.pGround.u('uCrN'), n); if (n) { gl.uniform4fv(this.pGround.u('uCr[0]'), this.crU); gl.uniform1fv(this.pGround.u('uCrF[0]'), this.crF); } }
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 8); // 땅을 깊이에서 살짝 뒤로 → 바닥에 붙은 잔디·길 면이 멀리서도 땅에 묻히지 않는다
     gl.bindVertexArray(this.vaoGround); gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.uniform1f(this.pGround.u('uDeck'), 1); this.bridge.drawTop(); gl.disable(gl.POLYGON_OFFSET_FILL); // 다리 상판

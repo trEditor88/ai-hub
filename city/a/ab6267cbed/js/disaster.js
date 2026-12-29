@@ -3,12 +3,12 @@ import { W, H, TERRAIN } from './config.js';
 import { DIRS } from './world.js';
 
 // 미사일 종류. burn: 피해 반경(칸, square 면 정사각형의 반 폭. 길·선로·빈 구역도 이 범위에서 사라진다) · kill: 반드시 무너지는 반경 · half: 구역 건물이 반쯤 무너지는 반경
-// crater: 물가에서 파이는 반경 · link: 물길을 내는 거리 · mutiny: 건물을 맞혔을 때 반란 확률
+// crater: 물가에서 파이는 반경 · pit: 마른 땅에 파이는 구덩이의 반지름 · link: 물길을 내는 거리 · mutiny: 건물을 맞혔을 때 반란 확률
 export const MISSILES = {
-  cruise: { name: '순항 미사일', icon: '🚀', cost: 5000, minRange: 4, kill: 0.9, half: 1.5, burn: 2.2, crater: 1.6, link: 3.5,  mutiny: 0.2, boom: 0.65, dmg: 110, range: '반경 2칸' },
-  srbm: { name: '탄도 미사일', icon: '🚀', cost: 8000, minRange: 5, kill: 1.35, half: 2.3, burn: 3.4, crater: 2.35, link: 5,  mutiny: 0.2, boom: 1, dmg: 170, range: '반경 3칸' },
-  hyper: { name: '극초음속 미사일', icon: '☄️', cost: 20000, minRange: 7, kill: 2.3, half: 3.6, burn: 5.4, crater: 3.3, link: 7,  mutiny: 0.2, boom: 1.5, dmg: 260, range: '반경 5칸' },
-  nuke: { name: '핵미사일', icon: '☢️', cost: 150000, minRange: 20, kill: 8, half: 13, burn: 17, square: true, crater: 6.5, link: 12,  mutiny: 0.45, boom: 4, nuke: true, dmg: 600, range: '35×35칸' },
+  cruise: { name: '순항 미사일', icon: '🚀', cost: 5000, minRange: 4, kill: 0.9, half: 1.5, burn: 2.2, crater: 1.6, pit: 0.62, link: 3.5,  mutiny: 0.2, boom: 0.65, dmg: 110, range: '반경 2칸' },
+  srbm: { name: '탄도 미사일', icon: '🚀', cost: 8000, minRange: 5, kill: 1.35, half: 2.3, burn: 3.4, crater: 2.35, pit: 0.95, link: 5,  mutiny: 0.2, boom: 1, dmg: 170, range: '반경 3칸' },
+  hyper: { name: '극초음속 미사일', icon: '☄️', cost: 20000, minRange: 7, kill: 2.3, half: 3.6, burn: 5.4, crater: 3.3, pit: 1.55, link: 7,  mutiny: 0.2, boom: 1.5, dmg: 260, range: '반경 5칸' },
+  nuke: { name: '핵미사일', icon: '☢️', cost: 150000, minRange: 20, kill: 8, half: 13, burn: 17, square: true, crater: 6.5, pit: 4.3, link: 12,  mutiny: 0.45, boom: 4, nuke: true, dmg: 600, range: '35×35칸' },
 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -51,7 +51,7 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
   for (const { b, d } of near) {
     out.hurt += 6 + (b.pop || 0) * (d < T.kill ? 0.6 : 0.25) + (b.jobs || 0) * (d < T.kill ? 0.4 : 0.12);
     // 한가운데는 무너지고, 바깥은 불이 붙는다. 큰 시설은 가장자리를 맞으면 버틴다
-    if (d < T.kill || (!b.def && d < T.half && rnd() < 0.5)) { w.clearZone(b); w.wreck(b); out.killed++; }
+    if (d < T.kill || (!b.def && d < T.half && rnd() < 0.5)) { w.clearZone(b); w.wreck(b, true, d < T.kill * 0.75 && (T.nuke || T.kill > 2) ? 2 : 1); out.killed++; }
     else {
       b.struck = 1; // 나중에 불타 무너지거나 버려져 사라져도 다시 지어지지 않게 한다
       if (!b.burning && !b.abandoned) { b.burning = 1; out.burned++; }
@@ -65,7 +65,7 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
     if (!w.inb(tx, ty)) continue;
     const i = w.idx(tx, ty), d = Math.hypot(tx - x, ty - y);
     if (T.square ? Math.max(Math.abs(tx - x), Math.abs(ty - y)) <= T.burn : d <= T.burn) {
-      if (w.road[i] && !w.isFixed(i)) { w.road[i] = 0; out.roads++; }
+      if (w.road[i] && !w.isFixed(i)) { w.road[i] = 0; out.roads++; w.char(i, 3, true); }
       w.rail[i] = 0;
       if (!w.bld[i]) w.zone[i] = 0;
     }
@@ -73,6 +73,14 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
   }
   // 물가가 넓어지는 것은 구덩이 자리가 빈 땅일 때. 핵은 범위가 넓어 구덩이 둘레만 본다
   if (!near.some((q) => q.d <= (T.nuke ? T.crater + 1 : T.burn))) Object.assign(out, flood(w, x, y, rnd, T));
+  // 그을린 땅과 구덩이 (그림일 뿐 짓는 데는 걸림돌이 안 된다)
+  if (w.terrain[w.idx(x, y)] !== TERRAIN.WATER) {
+    const R0 = T.nuke ? 20 : T.burn * 1.3, core = T.nuke ? 7 : T.kill * 0.6, G = Math.ceil(R0);
+    for (let ty = y - G; ty <= y + G; ty++) for (let tx = x - G; tx <= x + G; tx++) if (w.inb(tx, ty)) { const t = clamp((Math.hypot(tx - x, ty - y) - core) / (R0 - core), 0, 1); w.char(w.idx(tx, ty), 9 * (1 - t * t * (3 - 2 * t))); }
+    // 작은 미사일이 건물을 맞히면 무너진 건물이 구덩이를 덮는다
+    if (T.pit > 1 || !w.ruinAt[w.idx(x, y)]) w.addCrater(x + 0.5, y + 0.5, T.pit);
+    w.burnVersion++;
+  }
   w.version++; w.structVersion++;
   if (near.length) {
     overload(game, x, y, out.hurt, out.burned + out.killed);
@@ -120,7 +128,7 @@ function flood(w, x, y, rnd, T) {
     if (!w.inb(tx, ty)) return;
     const i = w.idx(tx, ty);
     if (w.terrain[i] === TERRAIN.WATER || !free(w, i)) return;
-    w.terrain[i] = TERRAIN.WATER; w.tree[i] = 0; w.zone[i] = 0; w.takeRuin(i); dug.push(i);
+    w.terrain[i] = TERRAIN.WATER; w.tree[i] = 0; w.zone[i] = 0; w.takeRuin(i); w.unscar(i); dug.push(i);
   };
   for (let ty = y - C; ty <= y + C; ty++) for (let tx = x - C; tx <= x + C; tx++) if (Math.hypot(tx - x, ty - y) < T.crater - 0.35 + rnd() * 0.6) dig(tx, ty);
   for (const q of nearest.values()) for (const [px, py] of w.roadPath(x, y, q.x, q.y)) {

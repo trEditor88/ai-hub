@@ -53,7 +53,8 @@ export const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // 건물 저장: 객체마다 키 이름을 반복하지 않도록 열 이름(bk) 한 번 + 값 배열(bv)로 저장한다.
 // 160×160 도시에서 건물이 8천 개를 넘으면 키 이름만으로 저장본이 2MB를 넘어 클라우드 한도(1.5MB)를 넘었다.
 // door·_seen 은 시뮬레이션이 다시 계산하는 값이라 저장하지 않는다. 소수는 4자리로 줄인다.
-const SKIP_KEYS = new Set(['door', '_seen', 'def', '_sp', '_spk']);
+// face(바라보는 길)·site(공사 단계)도 화면에만 쓰는 값이라 저장하지 않는다 → 저장본 모양은 예전과 같다
+const SKIP_KEYS = new Set(['door', '_seen', 'def', '_sp', '_spk', 'face', 'site', 'siteT', 'siteN']);
 // 건물 객체를 늘 같은 필드 순서로 만든다. 저장본에서 키를 하나씩 붙여 만들면 건물마다 내부 모양이 달라져
 // 수천 채를 도는 계산이 느려진다. def: 시설 정의(BUILDINGS[type]), 구역 건물은 null — 이름으로 매번 찾지 않게 붙여 둔다
 export function shapeBuilding(b) {
@@ -62,6 +63,7 @@ export function shapeBuilding(b) {
     pop: b.pop, jobs: b.jobs, seed: b.seed, age: b.age, bad: b.bad,
     powered: b.powered, watered: b.watered, abandoned: b.abandoned, abDays: b.abDays, burning: b.burning, zone: b.zone,
     door: b.door, happy: b.happy, railComp: b.railComp, railOk: b.railOk, def: BUILDINGS[b.type] || null,
+    face: b.face || 0, site: 0, siteT: 0, siteN: 0, // face: 앞면이 보는 쪽 0 +y · 1 +x · 2 -y · 3 -x (sim.js computeDoor) / site: 공사 단계 0 다 지음 · 1 터파기 · 2 골조 · 3 마감
     _sp: null, _spk: -1, // 화면이 쓰는 스프라이트 캐시 (render.js spriteOf)
   };
   for (const k in b) if (!(k in o) && k !== '_seen') o[k] = b[k];
@@ -194,6 +196,7 @@ export class World {
     this.structVersion = 0;
     // 새로 서거나 없어지거나 층수가 바뀐 건물 [건물, 이전 레벨]: 렌더러가 그 둘레만 다시 그리고 비운다
     this.touched = [];
+    this.siteOn = true;
   }
 
   touch(b, level = b.level) { if (this.touched.length < 4000) this.touched.push([b, level]); }
@@ -484,7 +487,7 @@ export class World {
 
   addBuilding(type, x, y, extra = {}) {
     const def = BUILDINGS[type];
-    const w = def ? def.w : 1, h = def ? def.h : 1;
+    const w = def ? def.w : extra.w || 1, h = def ? def.h : extra.h || 1; // 구역 건물도 여러 칸일 수 있다 (sim.js mergeLots)
     const b = shapeBuilding({
       id: this.nextId++, type, x, y, w, h, level: 1, occ: def ? 1 : 0.25,
       pop: 0, jobs: 0, seed: (Math.random() * 1e9) | 0, age: 0, bad: 0,
@@ -501,6 +504,24 @@ export class World {
     this.version++;
     if (def) this.structVersion++;
     return b;
+  }
+
+  // 모습만 바뀐다(방향·공사 단계): 예전 모습과 새 모습의 자리를 둘 다 다시 그리게 한다
+  restyle(b, key, v) {
+    if (b[key] === v) return;
+    if (this.touched.length < 4000) this.touched.push([{ ...b }, b.level]);
+    b[key] = v; this.touch(b); this.version++;
+  }
+  // 공사 시작. 겉모습만이라 인구·일자리·세금은 그대로 돈다. 빠른 배속(siteOn = false)에서는 번쩍거리기만 해서 건너뛴다
+  startSite(b) {
+    if (!this.siteOn) return;
+    const area = b.w * b.h;
+    b.siteN = b.siteT = b.def ? 5 + Math.min(10, area) : 4 + b.level * 2 + area; b.site = 1;
+  }
+  stepSite(b) {
+    b.siteT = b.burning || b.abandoned ? 0 : b.siteT - 1;
+    const f = 1 - b.siteT / b.siteN;
+    this.restyle(b, 'site', b.siteT <= 0 ? 0 : f < 0.25 ? 1 : f < 0.65 ? 2 : 3);
   }
 
   removeBuilding(b) {

@@ -5,7 +5,9 @@ import { mulberry32 } from './world.js';
 import { textures } from './gfx.js';
 import { material, glassPanes, treeUltra, ultraZone, ZONE_MAXH } from './sprites_ultra.js';
 import { surf, pool, facility, extras, dress, domeCap, roofKit } from './sprites_facility.js';
-import { corpHeight } from './sprites_corp.js';
+import { corpHeight, signCap } from './sprites_corp.js';
+import { civicHeight } from './sprites_civic.js';
+import { zoneLot, lotHeight, siteDraw } from './sprites_zone.js';
 import { CAP } from './cap3d.js';
 import { drawRuin, ruinKey, ruinHeight } from './sprites_ruin.js';
 
@@ -63,6 +65,7 @@ function vgrad(g, yTop, yBot, cTop, cBot) {
 
 // 상자: 바닥 사각형 (x0,y0)-(x1,y1), 높이 z0~z0+h, 색 [hue,sat,light]
 function box(g, P, x0, y0, x1, y1, z0, h, [hu, sa, li], topL = 10) {
+  if (P.o) return box(g, P.o, y0, x0, y1, x1, z0, h, [hu, sa, li], topL); // 옆으로 돌려 세운 건물 (make 의 flip)
   const top = z0 + h;
   if (CAP.on) { CAP.box(x0, y0, x1, y1, z0, h, [hu, sa, li], topL); roofUnits(g, P, x0, y0, x1, y1, z0, h, top, topL); return; }
   if (rec) rec.boxes.push([x0, y0, x1, y1, z0 + h]);
@@ -154,6 +157,7 @@ function roofUnits(g, P, x0, y0, x1, y1, z0, h, top, topL) {
 }
 
 function windows(g, P, x0, y0, x1, y1, z0, h, cols, rows, colorL, colorR, wFrac = 0.5, hFrac = 0.45) {
+  if (P.o) return windows(g, P.o, y0, x0, y1, x1, z0, h, cols, rows, colorL, colorR, wFrac, hFrac);
   if (CAP.on) { CAP.wins(x0, y0, x1, y1, z0, h, cols, rows, colorL, wFrac, hFrac); return; }
   const pad = (1 - wFrac) / 2, vpad = (1 - hFrac) / 2;
   const qL = [], qR = [];
@@ -261,6 +265,7 @@ function shingles(g, a0, a1, b0, b1, n) {
 }
 
 function roof(g, P, x0, y0, x1, y1, z, rh, [hu, sa, li], alongX) {
+  if (P.o) return roof(g, P.o, y0, x0, y1, x1, z, rh, [hu, sa, li], !alongX);
   if (CAP.on) { CAP.roof(x0, y0, x1, y1, z, rh, [hu, sa, li], alongX); return; }
   if (rec) rec.boxes.push([x0, y0, x1, y1, z + rh * 0.6]);
   g.strokeStyle = 'rgba(0,0,0,0.16)'; g.lineWidth = 0.5;
@@ -299,6 +304,7 @@ function roof(g, P, x0, y0, x1, y1, z, rh, [hu, sa, li], alongX) {
 }
 
 export function cyl(g, P, px, py, z0, r, h, [hu, sa, li], stripes = 0) {
+  if (P.o) return cyl(g, P.o, py, px, z0, r, h, [hu, sa, li], stripes);
   if (CAP.on) { CAP.cyl(px, py, z0, r, h, [hu, sa, li]); return; }
   if (rec) { const t = r / 46; rec.boxes.push([px - t, py - t, px + t, py + t, z0 + h]); }
   const [cx, cy] = P(px, py, z0);
@@ -459,7 +465,11 @@ function hideLights(poly) {
   rec.wins = rec.wins.filter(open); rec.glow = rec.glow.filter(open);
 }
 
-function make(key, w, h, maxH, draw) {
+// flip: 앞면(+y)이 오른쪽(+x)을 보게 세운다 — 그리기 코드는 그대로 두고 x·y 를 맞바꾼 P 를 넘긴다.
+// 상자·창·지붕은 P.o(원래 P)로 되돌려 그려 왼쪽은 밝고 오른쪽은 어두운 빛이 그대로다
+let flipped = false;
+const SPOTS_OF = ['hub', 'light', 'beacon', 'fountain'];
+function make(key, w, h, maxH, draw, flip = false) {
   if (CAP.on) { // 3D 보기: 그림 대신 도형 목록을 돌려준다 (cap3d.js)
     const keep = [rec, ups, pat];
     rec = { boxes: [], wins: [], glow: [] }; ups = null; pat = null;
@@ -476,12 +486,21 @@ function make(key, w, h, maxH, draw) {
     pat = g.createPattern(textures().ground, 'repeat');
     pat.setTransform(new DOMMatrix().scaleSelf(1 / SCALE, 1 / SCALE));
   }
-  const ox = (h * TW) / 2, oy = maxH;
-  const P = (px, py, z = 0) => [((px - py) * TW) / 2 + ox, ((px + py) * TH) / 2 - z + oy];
+  const ox = ((flip ? w : h) * TW) / 2, oy = maxH;
+  const P0 = (px, py, z = 0) => [((px - py) * TW) / 2 + ox, ((px + py) * TH) / 2 - z + oy];
+  const P = flip ? (px, py, z = 0) => P0(py, px, z) : P0;
+  if (flip) P.o = P0;
   rec = { boxes: [], wins: [], glow: [] };
   ups = DETAIL >= 6 ? [] : null;
+  flipped = flip;
   const extra = draw(g, P) || {};
-  const sp = { key, canvas: c, ox, oy, cw, ch, scale: SCALE, boxes: rec.boxes, wins: rec.wins, glow: rec.glow, ups, ...extra };
+  flipped = false;
+  if (flip) { // 연기·불빛 자리도 같이 돌린다
+    const t = ([x, y, z]) => [y, x, z];
+    if (extra.emit) extra.emit = extra.emit.map(t);
+    for (const k of SPOTS_OF) if (extra[k]) extra[k] = t(extra[k]);
+  }
+  const sp = { key, w: flip ? h : w, h: flip ? w : h, canvas: c, ox, oy, cw, ch, scale: SCALE, boxes: rec.boxes, wins: rec.wins, glow: rec.glow, ups, ...extra };
   rec = null; pat = null; ups = null;
   cache.set(key, sp);
   return sp;
@@ -577,12 +596,15 @@ const WALLS = [[40, 45, 84], [205, 35, 80], [0, 40, 86], [150, 28, 80], [50, 60,
 const ROOFS = [[5, 55, 45], [22, 45, 36], [210, 18, 42], [150, 22, 34], [0, 35, 32]];
 
 // 울트라 건물이 쓰는 도형 묶음. bits: 그 안에서 그린 상자는 그림자 목록에 넣지 않는다, lamp: 밤에 켜질 창 등록
-const KIT = { get D() { return DETAIL; }, up(q) { if (ups) ups.push({ up: 0, q }); }, grain, tree: facTree, shadow(b) { if (rec) rec.boxes.push(b); }, box, windows, roof, cyl, bits(fn) { const keep = rec; rec = null; fn(); rec = keep; }, lamp(q) { if (CAP.on) CAP.lamp(q); else if (rec) rec.wins.push(q); }, glow(q) { if (rec) rec.glow.push(q); }, hide: hideLights };
+const KIT = { get D() { return DETAIL; }, up(q) { if (ups) ups.push({ up: 0, q }); }, grain, tree: facTree, shadow(b) { if (rec) rec.boxes.push(flipped ? [b[1], b[0], b[3], b[2], b[4]] : b); }, box, windows, roof, cyl, bits(fn) { const keep = rec; rec = null; fn(); rec = keep; }, lamp(q) { if (CAP.on) CAP.lamp(q); else if (rec) rec.wins.push(q); }, glow(q) { if (rec) rec.glow.push(q); }, hide: hideLights };
 
 // 구역 건물 (zone 1/2/3, level 1..3)
-export function zoneSprite(zone, level, variant, abandoned) {
-  const key = `z${zone}-${level}-${variant}`;
-  const base = make(key, 1, 1, DETAIL >= 6 ? ZONE_MAXH[level] : 150, (g, P) => {
+// w×h: 필지 크기(앞면 +y 기준으로 세우기 전), face: 길을 보는 쪽 0=+y 1=+x 2=-y 3=-x (world.js frontOf)
+export function zoneSprite(zone, level, variant, abandoned, w = 1, h = 1, face = 0) {
+  const flip = !CAP.on && (face & 1) === 1, lot = w > 1 || h > 1 || variant >= 10; if (face & 1) [w, h] = [h, w];
+  const key = `z${zone}-${level}-${variant}${w + h > 2 ? `-${w}x${h}` : ''}${flip ? '/r' : ''}`;
+  const base = make(key, w, h, lot ? lotHeight(zone, level, w, h) : DETAIL >= 6 ? ZONE_MAXH[level] : 150, (g, P) => {
+    if (lot) return zoneLot(KIT, g, P, zone, level, variant, w, h);
     if (DETAIL >= 6) return ultraZone(KIT, g, P, zone, level, variant);
     const r = mulberry32(variant * 7919 + level * 131 + zone * 17);
     const lit = 'rgba(40,52,70,0.9)';
@@ -666,9 +688,19 @@ export function zoneSprite(zone, level, variant, abandoned) {
       }
     }
     return out;
-  });
+  }, flip);
   return abandoned ? greyed(key + 'ab', base) : base;
 }
+
+// 짓는 중인 모습 (sprites_zone.js siteDraw). full 은 다 지었을 때의 스프라이트 — 큰 덩어리의 자리와 높이만 쓴다
+// full: 돌리지 않은 다 지은 모습 (3D 에서는 원형 메시의 boxes 를 넘긴다)
+export function siteSprite(full, stage, face = 0) {
+  const { w, h } = full, top = topBox(full.boxes), flip = !CAP.on && (face & 1) === 1;
+  return make(`${full.key}#${stage}${flip ? '/r' : ''}`, w, h, Math.min(top, 220) + 40, (g, P) => { siteDraw(KIT, g, P, w, h, full.boxes, stage); return { emit: [] }; }, flip);
+}
+const topBox = (l) => l.reduce((m, b) => Math.max(m, b[4]), 0);
+// 공사 모습을 보여 줄 만한 건물인지: 공원처럼 낮고 트인 것은 짓자마자 다 된 모습이다
+export const buildable = (sp) => topBox(sp.boxes) >= 9;
 
 // 무너진 건물 (sprites_ruin.js)
 export function ruinSprite(r) { return make(ruinKey(r), r.w, r.h, ruinHeight(r), (g, P) => drawRuin(KIT, g, P, r)); }
@@ -676,6 +708,8 @@ export function ruinSprite(r) { return make(ruinKey(r), r.w, r.h, ruinHeight(r),
 // 배치형 건물
 // 벽면 간판: y=고정 평면(왼쪽 면)에 x0~x1 범위로 붙인다. oval이면 삼성 로고처럼 타원형
 function sign(g, P, x0, x1, y, z, hp, text, { bg = '#1428a0', fg = '#fff', oval = false } = {}) {
+  if (CAP.on) { signCap((p, c) => poly(g, p, c), (u, v) => P(x0 + (x1 - x0) * u, y, v), z, hp, x1 - x0, text, bg, fg); return; }
+  if (P.o) [x0, x1] = [x1, x0];
   const a = P(x0, y, z), b = P(x1, y, z), Wd = 100;
   g.save();
   g.transform((b[0] - a[0]) / Wd, (b[1] - a[1]) / Wd, 0, 1, a[0], a[1]);
@@ -716,7 +750,7 @@ function flag(g, P, x, y, z0, hp = 30) {
   g.fillStyle = grd;
   g.beginPath(); g.moveTo(bx, by - hp); g.quadraticCurveTo(bx + 7, by - hp - 1.5, bx + 13, by - hp + 0.5); g.lineTo(bx + 13, by - hp + 8.5); g.quadraticCurveTo(bx + 7, by - hp + 6.5, bx, by - hp + 8); g.closePath(); g.fill();
   g.fillStyle = '#fff'; g.beginPath(); g.arc(bx + 6.5, by - hp + 4.2, 2, 0, Math.PI * 2); g.fill();
-  if (rec) rec.boxes.push([x - 0.02, y - 0.02, x + 0.02, y + 0.02, z0 + hp]);
+  KIT.shadow([x - 0.02, y - 0.02, x + 0.02, y + 0.02, z0 + hp]);
 }
 
 // 바닥 위 다각형 (타일 좌표)
@@ -768,7 +802,7 @@ function hull(g, P, x0, x1, cy, wd, z, hh, col, deck) {
     ln(0.3, 'rgba(236,248,255,0.75)', 0.9); if (hh > 3) ln(1.2, '#7c2a24', 1); ln(hh, 'rgba(255,255,255,0.45)', 0.4); // 물결·흘수선·갑판 모서리
     if (DETAIL >= 4 && hh > 3) { ln(hh + 1.8, 'rgba(232,238,242,0.8)', 0.35); g.beginPath(); for (let x = x0; x < x1 - wd * 2; x += 0.08) { const a = P(x, cy + wd, z + hh), b = P(x, cy + wd, z + hh + 1.8); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } g.stroke(); }
   }
-  if (rec) rec.boxes.push([x0, cy - wd, x1, cy + wd, z + hh]);
+  KIT.shadow([x0, cy - wd, x1, cy + wd, z + hh]);
 }
 
 // 정의(def.art)만으로 그리는 범용 건물: 블록형 · 플랜트형 · 특수형
@@ -854,7 +888,7 @@ function artDraw(g, P, def, out) {
         const dg = g.createRadialGradient(dx - 5, dy - 12, 2, dx, dy - 6, 20);
         dg.addColorStop(0, hsl(a.dome[0], a.dome[1], a.dome[2] + 22)); dg.addColorStop(1, hsl(a.dome[0], a.dome[1], a.dome[2] - 8));
         g.fillStyle = dg; g.beginPath(); g.ellipse(dx, dy, 16, 17, 0, Math.PI, 0); g.fill();
-        if (rec) rec.boxes.push([cx - 0.35, cy - 0.35, cx + 0.35, cy + 0.35, Hb + 25]);
+        KIT.shadow([cx - 0.35, cy - 0.35, cx + 0.35, cy + 0.35, Hb + 25]);
       }
       if (a.flag) flag(g, P, w / 2 + 0.02, h - 0.3, 0, 34);
       out.light = a.flag ? null : out.light;
@@ -982,7 +1016,7 @@ function artDraw(g, P, def, out) {
       for (const cx of [2.8, 3.5]) {
         const b0 = P(cx, 0.6, 0), t0 = P(cx, 0.6, 46), t1 = P(cx, 1.6, 46);
         g.beginPath(); g.moveTo(b0[0], b0[1]); g.lineTo(t0[0], t0[1]); g.lineTo(t1[0], t1[1]); g.stroke();
-        if (rec) rec.boxes.push([cx - 0.04, 0.56, cx + 0.04, 0.64, 46]);
+        KIT.shadow([cx - 0.04, 0.56, cx + 0.04, 0.64, 46]);
       }
       flag(g, P, 0.3, h - 0.2, 0, 30);
       break;
@@ -1021,7 +1055,7 @@ function artDraw(g, P, def, out) {
         const cx = 0.55 + (k % 3) * 0.9, cy = 0.55 + Math.floor(k / 3) * 0.85;
         groundEllipse(g, P, cx, cy, 0.3, 0.3, 0, hsl(0, 0, 62));
         groundEllipse(g, P, cx, cy, 0.22, 0.22, 0.5, k === 1 || k === 5 ? hsl(0, 0, 12) : hsl(0, 0, 48));
-        if (k === 1) { const [mx, my] = P(cx, cy, 0); g.fillStyle = '#eef0f2'; g.fillRect(mx - 2.5, my - 22, 5, 22); g.fillStyle = '#c62828'; g.beginPath(); g.moveTo(mx - 2.5, my - 22); g.lineTo(mx, my - 28); g.lineTo(mx + 2.5, my - 22); g.fill(); if (rec) rec.boxes.push([cx - 0.04, cy - 0.04, cx + 0.04, cy + 0.04, 28]); }
+        if (k === 1) { const [mx, my] = P(cx, cy, 0); g.fillStyle = '#eef0f2'; g.fillRect(mx - 2.5, my - 22, 5, 22); g.fillStyle = '#c62828'; g.beginPath(); g.moveTo(mx - 2.5, my - 22); g.lineTo(mx, my - 28); g.lineTo(mx + 2.5, my - 22); g.fill(); KIT.shadow([cx - 0.04, cy - 0.04, cx + 0.04, cy + 0.04, 28]); }
       }
       // 이동식 발사대(TEL)
       box(g, P, 0.3, 2.3, 1.5, 2.6, 0, 5, [75, 20, 32], 6);
@@ -1036,7 +1070,7 @@ function artDraw(g, P, def, out) {
       pad(g, P, w, h, hsl(90, 14, 56));
       box(g, P, 0.2, 0.2, 0.9, 0.9, 0, 10, [210, 6, 74]);
       cyl(g, P, 1.3, 1.25, 0, 14, 12, [0, 0, 86]);
-      { const [dx, dy] = P(1.3, 1.25, 12); const dg = g.createRadialGradient(dx - 6, dy - 16, 2, dx, dy - 8, 20); dg.addColorStop(0, '#ffffff'); dg.addColorStop(1, '#c9ced6'); g.fillStyle = dg; g.beginPath(); g.ellipse(dx, dy, 14, 22, 0, Math.PI, 0); g.fill(); if (rec) rec.boxes.push([1.0, 0.95, 1.6, 1.55, 34]); }
+      { const [dx, dy] = P(1.3, 1.25, 12); const dg = g.createRadialGradient(dx - 6, dy - 16, 2, dx, dy - 8, 20); dg.addColorStop(0, '#ffffff'); dg.addColorStop(1, '#c9ced6'); g.fillStyle = dg; g.beginPath(); g.ellipse(dx, dy, 14, 22, 0, Math.PI, 0); g.fill(); KIT.shadow([1.0, 0.95, 1.6, 1.55, 34]); }
       cyl(g, P, 0.55, 0.55, 10, 1.5, 12, [0, 0, 60]);
       { const [ax, ay] = P(0.55, 0.55, 26); g.fillStyle = hsl(0, 0, 88); g.beginPath(); g.ellipse(ax, ay, 10, 4, -0.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 0.6; g.stroke(); }
       out.light = [1.3, 1.25, 36];
@@ -1080,7 +1114,7 @@ function artDraw(g, P, def, out) {
         const a0 = (s = (s * 7 + 3) % 11) * 0.6;
         g.beginPath(); for (let k = 0; k < 3; k++) { const an = a0 + (k * Math.PI * 2) / 3; g.moveTo(bx, by - th); g.lineTo(bx + Math.cos(an) * 19, by - th + Math.sin(an) * 17); } g.stroke();
         g.fillStyle = '#ccd'; g.beginPath(); g.arc(bx, by - th, 2.2, 0, Math.PI * 2); g.fill();
-        if (rec) rec.boxes.push([x - 0.03, y - 0.03, x + 0.03, y + 0.03, th]);
+        KIT.shadow([x - 0.03, y - 0.03, x + 0.03, y + 0.03, th]);
       }
       break;
     }
@@ -1104,7 +1138,7 @@ function artDraw(g, P, def, out) {
       g.lineWidth = 12; g.strokeStyle = hsl(265, 55, 48); g.beginPath(); g.ellipse(cx, cy, 36, 17, 0, 0, Math.PI * 2); g.stroke();
       g.lineWidth = 4; g.strokeStyle = hsl(185, 95, 72); g.beginPath(); g.ellipse(cx, cy, 36, 17, 0, 0, Math.PI * 2); g.stroke();
       g.fillStyle = hsl(185, 100, 82, 0.7); g.beginPath(); g.ellipse(cx, cy, 10, 5, 0, 0, Math.PI * 2); g.fill();
-      if (rec) rec.boxes.push([0.8, 0.5, 2.2, 1.9, 20]);
+      KIT.shadow([0.8, 0.5, 2.2, 1.9, 20]);
       break;
     }
     case 'stadium': {
@@ -1118,7 +1152,7 @@ function artDraw(g, P, def, out) {
       g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 1;
       g.beginPath(); g.ellipse(cx, cy - H * 0.55, rx * 0.3, ry * 0.3, 0, 0, Math.PI * 2); g.moveTo(cx, cy - H * 0.55 - ry * 0.62); g.lineTo(cx, cy - H * 0.55 + ry * 0.62); g.stroke();
       for (const [x, y] of [[0.2, 0.2], [2.8, 0.2], [0.2, 2.8], [2.8, 2.8]]) { const [lx, ly] = P(x, y, 0); g.strokeStyle = '#8a93a0'; g.lineWidth = 2; g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly - 50); g.stroke(); g.fillStyle = '#fff6c8'; g.fillRect(lx - 5, ly - 54, 10, 4); }
-      if (rec) rec.boxes.push([0.2, 0.2, 2.8, 2.8, 22]);
+      KIT.shadow([0.2, 0.2, 2.8, 2.8, 22]);
       break;
     }
     case 'themepark': {
@@ -1144,7 +1178,7 @@ function artDraw(g, P, def, out) {
       g.fillStyle = '#ffd166'; g.beginPath(); g.moveTo(tx - 16, ty - 8); g.lineTo(tx, ty - 34); g.lineTo(tx + 16, ty - 8); g.closePath(); g.fill();
       g.fillStyle = '#e84a5f'; g.beginPath(); g.moveTo(tx - 6, ty - 8); g.lineTo(tx, ty - 34); g.lineTo(tx + 6, ty - 8); g.closePath(); g.fill();
       facTree(g, P, 0.3, 2.5, 0.9, 0); facTree(g, P, 1.0, 1.1, 0.8, 1);
-      if (rec) rec.boxes.push([0.6, 0.6, 1.0, 1.0, 64]);
+      KIT.shadow([0.6, 0.6, 1.0, 1.0, 64]);
       break;
     }
     case 'cemetery': { // 공원묘지: 잔디 + 비석 격자 + 예배당
@@ -1219,16 +1253,18 @@ function artDraw(g, P, def, out) {
 // 건물 크기·스프라이트 높이 (대형 건물은 캔버스를 더 높게 잡는다)
 const SPRITE_H = { nuclear: 190, semi: 150, hq: 230, phone: 120, univ: 120 };
 
-export function buildingSprite(type, burnt, level = 1) {
+export function buildingSprite(type, burnt, level = 1, face = 0) {
+  const flip = !CAP.on && (face & 1) === 1;
   let def = BUILDINGS[type];
   let art = def.art, key = `b-${type}`;
   // 아파트는 레벨마다 다른 스프라이트(층수)를 쓴다
   if (art && art.k === 'apt') { art = { ...art, lv: level }; def = { ...def, art }; key += `-${level}`; }
-  const mh = (DETAIL >= 3 && corpHeight(type)) || SPRITE_H[type] || (art ? (art.k === 'block' ? (art.h || 30) + (art.stack || 0) + (art.top === 'antenna' ? 50 : 40)
+  const mh = (civicHeight(type, level) || corpHeight(type)) || SPRITE_H[type] || (art ? (art.k === 'block' ? (art.h || 30) + (art.stack || 0) + (art.top === 'antenna' ? 50 : 40)
     : art.k === 'apt' ? (art.h || 20) + (art.hl || 10) * (level - 1) + 30 : 130) : 130);
+  if (flip) key += '/r';
   const base = make(key, def.w, def.h, mh, (g, P) => {
     const out = { emit: [] };
-    if (DETAIL >= 3 && facility(KIT, g, P, type, def, out)) return out;
+    if (facility(KIT, g, P, type, def, out)) return out;
     switch (type) {
       case 'playground': {
         pad(g, P, 1, 1, hsl(38, 45, 72));
@@ -1243,7 +1279,7 @@ export function buildingSprite(type, burnt, level = 1) {
         pad(g, P, 2, 2, hsl(95, 12, 58));
         for (let r = 0; r < 3; r++) for (let c = 0; c < 2; c++) {
           const x0 = 0.12 + c * 0.9, x1 = x0 + 0.8, y0 = 0.1 + r * 0.62, y1 = y0 + 0.5;
-          if (rec) rec.boxes.push([x0, y0, x1, y1, 9]);
+          KIT.shadow([x0, y0, x1, y1, 9]);
           const q = [P(x0, y1, 2), P(x1, y1, 2), P(x1, y0, 10), P(x0, y0, 10)];
           poly(g, q, hsl(218, 62, 26));
           g.strokeStyle = 'rgba(170,200,255,0.55)'; g.lineWidth = 0.5;
@@ -1388,7 +1424,7 @@ export function buildingSprite(type, burnt, level = 1) {
         g.strokeStyle = '#bbc'; g.lineWidth = 1; g.beginPath(); g.moveTo(bx + 1, by); g.lineTo(bx + 1, by - 58); g.stroke();
         g.fillStyle = '#f4f4f8'; g.fillRect(bx - 4, by - 62, 8, 5);
         out.hub = [0.5, 0.5, 60];
-        if (rec) rec.boxes.push([0.47, 0.47, 0.53, 0.53, 60]);
+        KIT.shadow([0.47, 0.47, 0.53, 0.53, 60]);
         break;
       }
       case 'pump': {
@@ -1480,6 +1516,6 @@ export function buildingSprite(type, burnt, level = 1) {
         if (art) { artDraw(g, P, def, out); extras(KIT, g, P, art.k, def.w, def.h, art); }
     }
     return out;
-  });
+  }, flip);
   return burnt ? greyed(`${key}ab`, base) : base;
 }

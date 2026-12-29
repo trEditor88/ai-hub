@@ -104,7 +104,9 @@ export class UI {
     const bar = $('toolbar');
     bar.innerHTML = '';
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
-    TOOL_GROUPS.forEach((g, k) => {
+    let n = 0;
+    TOOL_GROUPS.forEach((g) => {
+      const k = g.id === 'life' ? -1 : n++; // 나중에 끼운 '생활' 때문에 손에 익은 숫자 키가 밀리지 않게
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'tgroup';
@@ -244,7 +246,7 @@ export class UI {
   }
 
   hotkeyGroup(n) {
-    const g = TOOL_GROUPS[n];
+    const g = TOOL_GROUPS.filter((x) => x.id !== 'life')[n];
     if (!g) return;
     if (g.id === 'bulldoze') this.selectToolById('bulldoze');
     else this.selectGroup(this.group === g.id ? null : g.id);
@@ -886,7 +888,7 @@ export class UI {
         if (def.revenue) rows.push(['월 매출', b.powered && b.watered ? won(def.revenue) : '<span class="no">전력·수도 필요</span>']);
       } else {
         const zs = ZONE_STATS[b.zone];
-        title = `${['', '🏠', '🏪', '🏭'][b.zone]} ${zs.name} 건물 Lv.${b.level}`;
+        title = `${['', '🏠', '🏪', '🏭'][b.zone]} ${zs.name} 건물 Lv.${b.level}${b.w * b.h > 1 ? ` · ${b.w * b.h}칸` : ''}`;
         if (b.abandoned) rows.push(['상태', '<span class="no">방치됨</span>']);
         if (b.zone === 1) rows.push(['주민', `${b.pop}명${b.occ < 0.97 && b.age > 40 && !b.abandoned ? ` (입주 ${Math.round(b.occ * 100)}%)` : ''}`], ['행복도', `${pct(b.happy || 0)}%`]);
         else rows.push(['일자리', `${b.jobs}개`]);
@@ -895,6 +897,7 @@ export class UI {
         rows.push(['레벨업 조건', next]);
       }
       if (b.burning) rows.push(['상태', '<span class="no">🔥 화재 중</span>']);
+      else if (b.site) rows.push(['상태', `🏗️ ${['', '터파기', '골조 올리는', '마감하는'][b.site]} 중 (운영에는 영향 없음)`]);
     } else if (w.road[i]) {
       const rt = ROAD_TYPES[w.road[i]];
       title = `${rt.toll ? '🚧' : '🛣️'} ${rt.name} · ${rt.lanes}${w.terrain[i] === TERRAIN.WATER ? ' (다리)' : ''}${w.rail[i] ? ' (철도 건널목)' : ''}`;

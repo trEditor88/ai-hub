@@ -7,6 +7,16 @@ import { MUTINY, startMutiny, startGrand, rollMutiny } from './mutiny.js';
 import { ensureNation, nationTick, nationStats } from './nation.js';
 
 const isZoned = (b) => !b.def;
+// 물가·활주로·선로에 맞춰 그린 시설은 길 쪽으로 돌리지 않는다
+const FIXED = new Set(['airbase', 'navalbase', 'armybase', 'missilebase']);
+const turnable = (b) => !b.def || !(b.def.nearWater || b.def.rail || b.def.airport || FIXED.has(b.type));
+// 구역 건물이 자라며 이웃과 합쳐질 때 바라는 땅 크기: [가로, 세로, 몫] (나머지는 한 칸 그대로). 수치는 칸 수에 비례하므로 도시 숫자는 그대로다
+const LOT_WISH = {
+  1: [null, [[2, 1, 0.35]], [[2, 1, 0.4], [2, 2, 0.1]], [[2, 2, 0.35], [3, 2, 0.15], [2, 1, 0.25]]],
+  2: [null, [[2, 1, 0.4]], [[2, 1, 0.3], [2, 2, 0.15]], [[2, 2, 0.3], [2, 1, 0.2]]],
+  3: [null, [[2, 1, 0.45], [2, 2, 0.1]], [[2, 2, 0.35], [2, 1, 0.2], [3, 2, 0.1]], [[2, 2, 0.35], [3, 2, 0.25]]],
+};
+const hash01 = (x, y, k) => { const n = Math.imul(x * 374761393 + y * 668265263 + k * 1442695041, 1274126177); return ((n ^ (n >>> 15)) >>> 0) / 4294967296; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // 반경 감쇠 커널 캐시: (반경, 건물 폭, 높이) → [dx, dy, d/r ...]
@@ -159,6 +169,32 @@ export class Game {
       if (ad && ad[i] < bd && w.accessSrc[i] >= 0) { bd = ad[i] + 1; best = w.accessSrc[i]; }
     }
     b.door = bd <= ZONE_REACH + 1 ? best : -1;
+    w.restyle(b, 'face', this.faceOf(b));
+  }
+
+  // 앞면이 볼 쪽: 닿아 있는 길 중 큰 길, 같으면 많이 닿은 쪽(그래도 같으면 2D 에서 보이는 두 면 먼저). 길에 안 닿았으면 드나드는 길 쪽
+  faceOf(b) {
+    if (!turnable(b)) return 0;
+    const w = this.world, road = w.road, sq = b.w === b.h, par = b.def || b.w > b.h ? 0 : 1; // 길쭉한 땅은 긴 쪽이 앞이다
+    let best = 0, top = 0;
+    for (let f = 0; f < 4; f++) {
+      if (!sq && (f & 1) !== par) continue;
+      const n = f & 1 ? b.h : b.w, fx = f === 1 ? b.x + b.w : b.x - 1, fy = f === 0 ? b.y + b.h : b.y - 1;
+      let rank = 0, cnt = 0;
+      for (let k = 0; k < n; k++) {
+        const x = f & 1 ? fx : b.x + k, y = f & 1 ? b.y + k : fy;
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const t = road[y * W + x];
+        if (t) { cnt++; rank = Math.max(rank, isHW(t) ? 0.5 : ROAD_TYPES[t].rank); }
+      }
+      const s = cnt ? rank * 100 + cnt * 10 + (3 - f) : 0;
+      if (s > top) { top = s; best = f; }
+    }
+    if (top) return best;
+    if (!(b.door >= 0)) return sq ? 0 : par;
+    const dx = (b.door % W) + 0.5 - b.x - b.w / 2, dy = ((b.door / W) | 0) + 0.5 - b.y - b.h / 2;
+    if (sq ? Math.abs(dx) > Math.abs(dy) : par) return dx > 0 ? 1 : 3;
+    return dy >= 0 ? 0 : 2;
   }
 
   // ───────── 철도 ─────────
@@ -212,7 +248,7 @@ export class Game {
     const def = b.def;
     if (b.abandoned) return 0;
     if (def) return def.apt && def[kind] ? Math.round(def[kind] * (0.5 + 0.25 * b.level)) : def[kind] || 0;
-    return ZONE_STATS[b.zone][kind][b.level] * Math.max(0.3, b.occ);
+    return ZONE_STATS[b.zone][kind][b.level] * b.w * b.h * Math.max(0.3, b.occ);
   }
 
   computeUtilities() {
@@ -398,7 +434,7 @@ export class Game {
       let s = 0, r = 0;
       const def = b.def;
       if (def && def.pol) { s = def.pol; r = def.polR; if (b.burning) s = 0; }
-      else if (!def && b.zone === 3 && !b.abandoned) { s = 10 + b.level * 8; r = 4 + b.level; }
+      else if (!def && b.zone === 3 && !b.abandoned) { s = (10 + b.level * 8) * b.w * b.h; r = 4 + b.level; }
       if (!s) continue;
       const k = kernel(r, b.w, b.h);
       for (let n = 0; n < k.length; n += 3) {
@@ -753,14 +789,14 @@ export class Game {
         if (def.revenue && b.powered && b.watered && !b.burning) incomeB += def.revenue * (def.rail && !b.railOk ? 0.3 : 1) / 30;
         continue;
       }
-      const st = ZONE_STATS[b.zone];
+      const st = ZONE_STATS[b.zone], area = b.w * b.h; // 수치는 한 칸 기준
       const live = !b.abandoned && !b.burning;
-      b.pop = live ? Math.round(st.pop[b.level] * b.occ) : 0;
-      b.jobs = live ? Math.round(st.jobs[b.level] * b.occ) : 0;
+      b.pop = live ? Math.round(st.pop[b.level] * area * b.occ) : 0;
+      b.jobs = live ? Math.round(st.jobs[b.level] * area * b.occ) : 0;
       const served = (b.powered && b.watered) || b.age <= 1;
       if (b.zone === 1) {
         pop += b.pop; counts.r++;
-        if (live && b.age > 40) { room += st.pop[b.level]; empty += st.pop[b.level] - b.pop; }
+        if (live && b.age > 40) { room += st.pop[b.level] * area; empty += st.pop[b.level] * area - b.pop; }
         if (served) payPop += b.pop;
         if (b.pop > 0) happyOf(b);
       } else if (b.zone === 2) { jobsC += b.jobs; counts.c++; if (served) payC += b.jobs; }
@@ -825,7 +861,7 @@ export class Game {
     const w = this.world, d = this.state.demand;
     const dem = [0, d.r, d.c, d.i];
     const tries = Math.min(this.zoneTiles.length, 12 + (this.zoneTiles.length / 5) | 0);
-    let spawned = false;
+    let spawned = false, room = 2 + this.zoneTiles.length / 1500; // room: 하루에 합칠 수 있는 채 수
     for (let k = 0; k < tries; k++) {
       const i = this.zoneTiles[(Math.random() * this.zoneTiles.length) | 0];
       const z = w.zone[i];
@@ -839,19 +875,62 @@ export class Game {
         if (src >= 0 && this.congestion(src) > 2.2) continue;
         const x = i % W, y = (i / W) | 0;
         const nb = w.addBuilding(`z${z}`, x, y, { zone: z });
+        w.startSite(nb);
         this.computeDoor(nb);
         spawned = true;
       } else if (isZoned(b) && !b.abandoned && !b.burning) {
+        if (room >= 1 && Math.random() < 0.05 && this.mergeLots(b)) { room--; continue; }
         if (b.level >= 3 || !b.powered || !b.watered || b.age < 25 || dem[z] < -15 || b.occ < 0.95) continue;
         const lv = w.lv[i], c = w.cov;
         let ok = false;
         if (b.level === 1) ok = lv >= 35;
         else if (z === 1) ok = lv >= 55 && c.edu[i] > 0.1 && c.health[i] > 0.1;
         else ok = lv >= 50 && c.edu[i] > 0.1;
-        if (ok && Math.random() < 0.18) { w.touch(b); b.level++; b.occ = 0.5; b.age = 0; w.version++; }
+        // 여러 칸짜리는 칸 수만큼 자주 뽑히므로 그만큼 확률을 나눈다
+        if (ok && Math.random() < 0.18 / (b.w * b.h)) { w.touch(b); b.level++; b.occ = 0.5; b.age = 0; w.version++; w.startSite(b); }
       }
     }
     return spawned;
+  }
+
+  // ───────── 땅 합치기 ─────────
+  // 같은 구역·같은 레벨의 다 찬 건물들이 나란하면 헐고 여러 칸짜리 하나로 다시 짓는다.
+  // 인구·일자리·전력·수도·공해는 칸 수에 비례하므로 합치기 전후가 같다. 바뀌는 것은 모습뿐이다
+  mergeLots(b) {
+    const w = this.world, bx = b.x >> 2, by = b.y >> 2;
+    let r = hash01(bx, by, b.level + b.zone * 7), want = null;
+    for (const q of LOT_WISH[b.zone][b.level]) { if (r < q[2]) { want = q; break; } r -= q[2]; }
+    if (!want || want[0] * want[1] <= b.w * b.h) return false;
+    const fit = (o) => o && !o.def && o.zone === b.zone && o.level === b.level && !o.abandoned && !o.burning && !o.siteT && o.powered && o.watered && o.age >= 25 && o.occ >= 0.95 && !(o.bad > 0);
+    const turn = Math.random() < 0.5 ? 0 : 1;
+    for (let t = 0; t < 2; t++) {
+      const [cw, ch] = (t ^ turn) && want[0] !== want[1] ? [want[1], want[0]] : want;
+      for (let y0 = b.y + b.h - ch; y0 <= b.y; y0++) for (let x0 = b.x + b.w - cw; x0 <= b.x; x0++) {
+        if (x0 < 0 || y0 < 0 || x0 + cw > W || y0 + ch > H) continue;
+        const set = new Set();
+        let ok = true;
+        for (let y = y0; ok && y < y0 + ch; y++) for (let x = x0; x < x0 + cw; x++) {
+          const o = w.bld[y * W + x];
+          if (!fit(o) || o.x < x0 || o.y < y0 || o.x + o.w > x0 + cw || o.y + o.h > y0 + ch) { ok = false; break; }
+          set.add(o);
+        }
+        if (!ok || set.size < 2 || !this.fronts(x0, y0, cw, ch)) continue;
+        const n = cw * ch;
+        let occ = 0, age = 0;
+        for (const o of set) { occ += o.occ * o.w * o.h / n; age = Math.max(age, o.age); w.touch(o); w.removeBuilding(o); }
+        const nb = w.addBuilding(`z${b.zone}`, x0, y0, { zone: b.zone, w: cw, h: ch, level: b.level, occ, age, powered: true, watered: true, happy: b.happy });
+        nb.pop = Math.round(ZONE_STATS[b.zone].pop[b.level] * n * occ); nb.jobs = Math.round(ZONE_STATS[b.zone].jobs[b.level] * n * occ);
+        w.startSite(nb);
+        this.computeDoor(nb);
+        return true;
+      }
+    }
+    return false;
+  }
+  // 긴 쪽이 통째로 길에 닿는 땅인지 (정사각형은 아무 쪽이나)
+  fronts(x0, y0, cw, ch) {
+    const w = this.world, side = (x, y, dx, dy, n) => { for (let k = 0; k < n; k++) { const u = x + dx * k, v = y + dy * k; if (!w.inb(u, v)) return false; const i = v * W + u; if (!w.connected[i] || isHW(w.road[i])) return false; } return true; };
+    return (cw >= ch && (side(x0, y0 + ch, 1, 0, cw) || side(x0, y0 - 1, 1, 0, cw))) || (ch >= cw && (side(x0 + cw, y0, 0, 1, ch) || side(x0 - 1, y0, 0, 1, ch)));
   }
 
   // 이 집에 남아 있을 주민의 몫 (1 = 다 산다)
@@ -866,6 +945,7 @@ export class Game {
     const put = [], lost = [], left = []; // 큰불에서는 알림을 건물마다 띄우지 않고 하루에 한 번으로 묶는다
     for (const b of [...w.buildings]) {
       b.age++;
+      if (b.siteT) w.stepSite(b);
       if (b.burning) {
         b.burning++;
         const i = w.idx(b.x, b.y);
@@ -897,7 +977,7 @@ export class Game {
       }
       const stay = b.zone === 1 ? this.staying(b) : 1;
       if (b.occ < stay) b.occ = Math.min(stay, b.occ + (b.zone === 1 && b.age > 40 ? 0.02 : 0.08));
-      else if (b.occ > stay) { const o0 = b.occ; b.occ = Math.max(stay, b.occ - LEAVE_RATE); this.gone += (o0 - b.occ) * ZONE_STATS[1].pop[b.level]; }
+      else if (b.occ > stay) { const o0 = b.occ; b.occ = Math.max(stay, b.occ - LEAVE_RATE); this.gone += (o0 - b.occ) * ZONE_STATS[1].pop[b.level] * b.w * b.h; }
       const problem = !b.powered || !b.watered || b.door < 0;
       b.bad = problem ? b.bad + 1 : Math.max(0, b.bad - 2);
       if (b.bad > 30) {
@@ -915,6 +995,7 @@ export class Game {
       for (let k = 0; k < 3; k++) {
         const b = w.buildings[(Math.random() * w.buildings.length) | 0];
         if (b.burning || b.abandoned || b.type === 'park' || b.type === 'plaza') continue;
+        if (!b.def && b.w * b.h > 1 && Math.random() * b.w * b.h > 1) continue; // 합친 건물이 많다고 불타는 칸이 늘지 않게
         const f = w.cov.fire[w.idx(b.x, b.y)];
         if (Math.random() < 0.0035 * (1 - f) * (1 - f)) {
           b.burning = 1; changed = true;

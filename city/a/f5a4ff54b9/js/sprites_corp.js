@@ -12,16 +12,27 @@ const WHITE = [210, 8, 92], STEEL = [210, 7, 70], DARK = [215, 8, 24];
 const BLUE = [207, 34, 48], SKY = [200, 32, 58], NAVY = [216, 40, 36], SMOKE = [210, 10, 28], TEAL = [184, 30, 44];
 const SAMSUNG = { bg: '#1428a0', oval: true }, NV = { bg: '#76b900', fg: '#0b0b0b' }, MS = { bg: '#f3f3f3', fg: '#5e5e5e' }, TESLA = { bg: '#cc0000' };
 
-function kit(c) {
+// 3D 보기의 간판: 글자를 쓸 수 없으니 바탕판 위에 글자 자리마다 토막을 놓는다 (멀리서 보면 글씨처럼 보인다)
+export function signCap(poly, F, z, hp, len, text, bg, fg) {
+  const q = (u0, u1, a, b, c) => poly([F(u0, a), F(u1, a), F(u1, b), F(u0, b)], c);
+  if (bg) q(0, 1, z, z + hp, bg);
+  const n = Math.min(12, [...text].length), cw = Math.min(0.86 / n, (hp * 0.62) / 45 / Math.max(0.05, len)), u0 = 0.5 - (cw * n) / 2;
+  if (n * cw * len < 0.08) return;
+  for (let k = 0; k < n; k++) if (text[k] !== ' ') { const a = u0 + k * cw, h = (k * 7 + text.charCodeAt(k)) % 3; q(a + cw * 0.12, a + cw * 0.88, z + hp * 0.22, z + hp * (0.78 - h * 0.05), fg); }
+}
+export function kit(c) {
   const { K, g, P, S, D, mid, fine } = c;
   const path = (p) => { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (let k = 1; k < p.length; k++) g.lineTo(p[k][0], p[k][1]); g.closePath(); };
   const poly = (p, f) => { path(p); g.fillStyle = f; g.fill(); };
   const ell = (x, y, a, b, f) => { g.beginPath(); g.ellipse(x, y, a, b, 0, 0, TAU); g.fillStyle = f; g.fill(); };
   const vg = (y0, y1, ...cs) => { const q = g.createLinearGradient(0, y0, 0, y1); cs.forEach((v, k) => q.addColorStop(k / (cs.length - 1), v)); return q; };
   // 보이는 두 벽. u 는 화면 왼쪽 → 오른쪽, k 는 밝기
-  const sides = (x0, y0, x1, y1) => [
-    { F: (u, z) => P(x0 + (x1 - x0) * u, y1, z), len: x1 - x0, k: 1, R: 0 },
-    { F: (u, z) => P(x1, y1 - (y1 - y0) * u, z), len: y1 - y0, k: 0.74, R: 1 }];
+  // R=1: 그늘진 오른쪽 벽, front: 건물의 앞면(y=y1). 옆으로 돌려 세운 건물(P.o)은 앞면이 오른쪽에 온다
+  const sides = (x0, y0, x1, y1) => (P.o ? [
+    { F: (u, z) => P(x1, y0 + (y1 - y0) * u, z), len: y1 - y0, k: 1, R: 0, front: false },
+    { F: (u, z) => P(x1 - (x1 - x0) * u, y1, z), len: x1 - x0, k: 0.74, R: 1, front: true }] : [
+    { F: (u, z) => P(x0 + (x1 - x0) * u, y1, z), len: x1 - x0, k: 1, R: 0, front: true },
+    { F: (u, z) => P(x1, y1 - (y1 - y0) * u, z), len: y1 - y0, k: 0.74, R: 1, front: false }]);
   const quad = (F, u0, u1, z0, z1) => [F(u0, z0), F(u1, z0), F(u1, z1), F(u0, z1)];
   const span = (F, z0, z1) => { const a = F(0, z1)[1], b = F(1, z1)[1], d = F(0, z0)[1], e = F(1, z0)[1]; return [Math.min(a, b), Math.max(d, e)]; };
   const strokes = (style, w, fn) => { g.strokeStyle = style; g.lineWidth = w; g.beginPath(); fn((a, b) => { g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); }); g.stroke(); };
@@ -120,8 +131,8 @@ function kit(c) {
   // 매장 유리: 안쪽 진열대가 비치는 밝은 전면
   const shop = (x0, y0, x1, y1, z, h, { tone = [40, 50, 78], only = -1, bay = 0.17 } = {}) => {
     const r = rng(x0, y1, h, z);
-    for (const { F, len, k, R } of sides(x0, y0, x1, y1)) {
-      if (only >= 0 && only !== R) continue;
+    for (const { F, len, k, R, front } of sides(x0, y0, x1, y1)) {
+      if (only >= 0 && only !== (front ? 0 : 1)) continue;
       const [ya, yb] = span(F, z, z + h), n = Math.max(1, Math.round(len / bay)), all = quad(F, 0, 1, z, z + h);
       poly(all, vg(ya, yb, hsl(tone[0], tone[1], tone[2] * k), hsl(tone[0], tone[1] * 0.6, (tone[2] - 26) * k), hsl(212, 18, 24 * k)));
       for (let j = 0; j < n; j++) {
@@ -189,6 +200,8 @@ function kit(c) {
 
   // 간판: 왼쪽 벽(R=0) 또는 오른쪽 벽(R=1). bg 가 없으면 글자만 붙인다
   const sign = (a, b, at, z, hp, text, { bg = null, fg = '#fff', oval = false, R = 0 } = {}) => {
+    if (P.o) [a, b] = [b, a]; // 글자는 늘 화면 왼쪽에서 오른쪽으로
+    if (CAP.on) { signCap(poly, R ? (u, v) => P(at, a + (b - a) * u, v) : (u, v) => P(a + (b - a) * u, at, v), z, hp, Math.abs(b - a), text, bg, fg); return; }
     const p = R ? P(at, a, z) : P(a, at, z), q = R ? P(at, b, z) : P(b, at, z), W = q[0] - p[0];
     g.save(); g.transform(1, (q[1] - p[1]) / W, 0, 1, p[0], p[1]);
     const shape = () => { g.beginPath(); if (oval) g.ellipse(W / 2, -hp / 2, W / 2, hp / 2, 0, 0, TAU); else g.rect(0, -hp, W, hp); };
@@ -270,9 +283,9 @@ const hall = (text, sg, { col = DARK, led = null, H = 22, acc = [205, 40, 50], s
   const bodies = two ? [[0.12, 0.12, x1, h / 2 - 0.16], [0.12, h / 2 + 0.06, x1, y1]] : [[0.12, 0.12, x1, y1]];
   bodies.forEach(([a, b, d, e], i) => {
     c.wall(a, b, d, e, 0, H, col, { win: 'none', joint: 0.3 });
-    for (const { F, len, R } of c.sides(a, b, d, e)) { // 흡기 루버
+    for (const { F, len, R, front } of c.sides(a, b, d, e)) { // 흡기 루버
       const n = Math.round(len / 0.3);
-      for (let k = 0; k < n; k++) { if (!R && i === bodies.length - 1 && k < 2) continue; const q = c.quad(F, (k + 0.14) / n, (k + 0.86) / n, H * 0.16, H * 0.62); c.poly(q, R ? 'rgba(4,8,14,0.6)' : 'rgba(10,16,24,0.55)'); c.strokes(R ? 'rgba(170,184,196,0.28)' : 'rgba(210,222,232,0.42)', 0.32, (m) => { for (let z = H * 0.2; z < H * 0.6; z += fine ? 1.1 : 1.8) m(F((k + 0.16) / n, z), F((k + 0.84) / n, z)); }); }
+      for (let k = 0; k < n; k++) { if (front && i === bodies.length - 1 && (c.P.o ? n - 1 - k : k) < 2) continue; const q = c.quad(F, (k + 0.14) / n, (k + 0.86) / n, H * 0.16, H * 0.62); c.poly(q, R ? 'rgba(4,8,14,0.6)' : 'rgba(10,16,24,0.55)'); c.strokes(R ? 'rgba(170,184,196,0.28)' : 'rgba(210,222,232,0.42)', 0.32, (m) => { for (let z = H * 0.2; z < H * 0.6; z += fine ? 1.1 : 1.8) m(F((k + 0.16) / n, z), F((k + 0.84) / n, z)); }); }
     }
     if (led) { c.led(a, b, d, e, H * 0.7, led, 1); if (fine) c.led(a, b, d, e, H * 0.1, led, 0.4); }
     c.chillers(a + 0.1, b + 0.1, d - 0.08, e - 0.1, H - 1.8, [acc[0], 6, 74]);

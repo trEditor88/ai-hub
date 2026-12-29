@@ -3,7 +3,7 @@
 import { W, H, TW, TH, TERRAIN, ROAD, ROAD_TYPES, ZONE_COLORS, BUILDINGS, isHW } from './config.js';
 import { DIRS } from './world.js';
 import { blades } from './sprites_facility.js';
-import { treeSprite, treeSpots, zoneSprite, buildingSprite, ruinSprite, nightSprite, setSpriteQuality, NIGHT_TINT, hsl } from './sprites.js';
+import { treeSprite, treeSpots, zoneSprite, buildingSprite, siteSprite, buildable, ruinSprite, nightSprite, setSpriteQuality, NIGHT_TINT, hsl } from './sprites.js';
 import { QUALITY, ULTRA_DEFAULT, textures, fogStrip } from './gfx.js';
 import { FxGL } from './fxgl.js';
 import { MatMap } from './matmap.js';
@@ -20,6 +20,7 @@ import { ObjCache } from './objcache.js';
 import { drawVehicle } from './vehicles.js';
 import { Traffic } from './traffic.js';
 import { Emergency } from './emergency.js';
+import { zoneVariant } from './sprites_zone.js';
 
 const HW = TW / 2, HH = TH / 2;
 export const iso = (px, py, z = 0) => [(px - py) * HW, (px + py) * HH - z];
@@ -1066,14 +1067,19 @@ export class Renderer {
   }
 
   spriteOf(b) {
-    const k = b.level * 2 + (b.abandoned ? 1 : 0);
+    const k = b.ruin ? 0 : b.level * 2 + (b.abandoned ? 1 : 0) + (b.face & 1) * 32 + b.site * 64;
     if (b._sp !== null && b._spk === k) return b._sp;
     b._spk = k;
     return (b._sp = this.pickSprite(b));
   }
   pickSprite(b) {
     if (b.ruin) return ruinSprite(b);
-    return b.def ? buildingSprite(b.type, false, b.level || 1) : zoneSprite(b.zone, b.level, b.seed % (this.q.detail >= 6 ? 10 : 6), b.abandoned);
+    const face = b.face & 1; // 2D 에서는 앞(+y)과 옆(+x) 두 면만 보이므로 뒤를 보는 건물도 이 둘 중 하나로 그린다
+    if (b.site) { // 공사 중: 다 지은 모습의 덩어리에서 뼈대를 뽑는다
+      const full = b.def ? buildingSprite(b.type, false, b.level || 1) : zoneSprite(b.zone, b.level, zoneVariant(b, this.q.detail), false, face ? b.h : b.w, face ? b.w : b.h);
+      if (buildable(full)) return siteSprite(full, b.site, face);
+    }
+    return b.def ? buildingSprite(b.type, false, b.level || 1, face) : zoneSprite(b.zone, b.level, zoneVariant(b, this.q.detail), b.abandoned, b.w, b.h, face);
   }
 
   // 건물 그림자: 각 상자의 바닥과, 태양 반대 방향으로 높이만큼 밀어낸 윗면을 잇는 볼록 다각형
@@ -1917,7 +1923,7 @@ export class Renderer {
   // 창문 불빛 단계(울트라): 0=저녁(많이 켜짐) 1=깊은 밤(드문드문) 2=정전(모두 꺼짐). 건물마다 잠드는 시각이 다르다
   litLevel(b, Lt) {
     if (this.q.detail < 6) return 0;
-    if (!b.powered) return 2;
+    if (!b.powered || b.site) return 2;
     const deep = this.tod > DAY_PART ? (this.tod - DAY_PART) / (1 - DAY_PART) : 0; // 밤이 지난 정도 0..1
     const h = ((b.seed * 2654435761) >>> 0) / 4294967296;
     return deep > 0.34 + h * 0.4 && h < (b.zone === 2 ? 0.55 : 0.85) ? 1 : 0;
@@ -2238,7 +2244,7 @@ export class Renderer {
       g.fillStyle = 'rgba(80,170,255,0.12)'; g.fill();
       g.strokeStyle = 'rgba(80,170,255,0.8)'; g.lineWidth = 2; g.setLineDash([8, 6]); g.stroke(); g.setLineDash([]);
     }
-    const sp = buildingSprite(type, false);
+    const sp = buildingSprite(type, false, 1, pv.build.face || 0);
     const [sx, sy] = iso(x, y);
     g.globalAlpha = 0.65;
     g.drawImage(sp.canvas, sx - sp.ox, sy - sp.oy, sp.cw, sp.ch);

@@ -155,6 +155,18 @@ export class Traffic {
     for (let n = 0; n < L.length; n++) { const c = L[n]; this.nx[n] = head[c.i]; head[c.i] = n; used.push(c.i); if (c.go >= 0) { this.ni[n] = inn[c.go]; inn[c.go] = n; used.push(c.go); } }
   }
 
+  // 다음 교차로에 들어가기로 한다. 차마다 줄은 하나(ni)뿐이라, 교차로가 붙어 있어 앞 교차로 줄에 아직 있으면 먼저 빠진다
+  // (안 빼면 두 줄이 이어지고, 마주 건너는 차가 있으면 고리가 되어 줄을 훑는 반복이 끝나지 않는다)
+  enter(c, id) {
+    const { inn, ni } = this;
+    if (c.go >= 0) {
+      let n = inn[c.go];
+      if (n === id) inn[c.go] = ni[id];
+      else { while (n >= 0 && ni[n] !== id) n = ni[n]; if (n >= 0) ni[n] = ni[id]; }
+    }
+    c.go = c.j; ni[id] = inn[c.j]; inn[c.j] = id; this.used.push(c.j);
+  }
+
   // 이 교차로에 들어가도 되는가
   clear(c, w) {
     const j = c.j, L = this.list, L2 = c.L * 2 + 0.08, k = c.k, out = k >= 0 ? dirOf(j, k) : c.out, t = turnOf(c.out, out);
@@ -204,7 +216,7 @@ export class Traffic {
     // 교차로 앞: 허락을 받을 때까지 정지선에 선다
     if (cross && c.go !== c.j) {
       const inside = this.cnt[c.i] >= 3 || c.in !== c.out, line = Math.max(0, inside ? toEnd - 0.03 : toEnd - STOP - 0.03 - c.L);
-      if (line < 0.25 + (c.v * c.v) / 5 && gap > line - 0.05 && this.clear(c, w)) { c.go = c.j; this.ni[id] = this.inn[c.j]; this.inn[c.j] = id; this.used.push(c.j); }
+      if (line < 0.25 + (c.v * c.v) / 5 && gap > line - 0.05 && this.clear(c, w)) this.enter(c, id);
       else gap = Math.min(gap, line);
     }
     if (stop.size && c.j >= 0 && stop.has(c.j) && !stop.has(c.i)) gap = Math.min(gap, toEnd - c.L - 0.1);

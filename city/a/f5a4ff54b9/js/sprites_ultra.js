@@ -126,15 +126,15 @@ const ROOF = [[14, 34, 36], [20, 18, 30], [215, 10, 34], [10, 22, 28], [28, 14, 
 export const ZONE_MAXH = [0, 44, 84, 160]; // 레벨별 스프라이트 높이 여유 (낮은 건물은 작은 캔버스로)
 
 export function ultraZone(K, g, P, zone, level, variant) {
-  const { box, windows, roof, cyl, bits, lamp } = K; // bits: 그림자 계산에서 빼는 자잘한 부품, lamp(q): 밤에 켜질 창으로 기록
+  const { box, windows, roof, cyl, bits, lamp } = K, T = P.o ? [['#6b8798', '#1c2630'], ['#8fb0c4', '#26323e']] : [['#8fb0c4', '#26323e'], ['#6b8798', '#1c2630']]; // 앞 유리·옆 유리 색 (돌려 세운 건물은 앞이 그늘진 쪽) · bits: 그림자 계산에서 빼는 자잘한 부품, lamp(q): 밤에 켜질 창으로 기록
   const r = mulberry32(variant * 7919 + level * 131 + zone * 17), out = { emit: [] };
   const pick = (a) => a[(r() * a.length) | 0], lit = 'rgba(40,52,70,0.9)', litR = 'rgba(30,40,55,0.9)';
   const slab = (x0, y0, x1, y1, z, t, c) => bits(() => box(g, P, x0, y0, x1, y1, z, t, c));
   const wall = (pts, fill) => poly(g, pts.map((q) => P(...q)), fill);
   const line = (style, w, segs) => { g.strokeStyle = style; g.lineWidth = w; g.beginPath(); for (const [a, b] of segs) { g.moveTo(...P(...a)); g.lineTo(...P(...b)); } g.stroke(); };
   // 1층 유리 상가 (왼쪽 면 / 오른쪽 면)
-  const shop = (x0, x1, y, z0, z1, n) => { for (let k = 0; k < n; k++) { const a = x0 + ((x1 - x0) * (k + 0.06)) / n, b = x0 + ((x1 - x0) * (k + 0.94)) / n, q = [P(a, y, z0), P(b, y, z0), P(b, y, z1), P(a, y, z1)]; poly(g, q, vgrad(g, q[2][1], q[0][1], '#8fb0c4', '#26323e')); lamp(q); } };
-  const shopR = (x, y0, y1, z0, z1, n) => { for (let k = 0; k < n; k++) { const a = y1 - ((y1 - y0) * (k + 0.06)) / n, b = y1 - ((y1 - y0) * (k + 0.94)) / n, q = [P(x, a, z0), P(x, b, z0), P(x, b, z1), P(x, a, z1)]; poly(g, q, vgrad(g, q[2][1], q[0][1], '#6b8798', '#1c2630')); lamp(q); } };
+  const shop = (x0, x1, y, z0, z1, n) => { for (let k = 0; k < n; k++) { const a = x0 + ((x1 - x0) * (k + 0.06)) / n, b = x0 + ((x1 - x0) * (k + 0.94)) / n, q = [P(a, y, z0), P(b, y, z0), P(b, y, z1), P(a, y, z1)]; poly(g, q, vgrad(g, q[2][1], q[0][1], ...T[0])); lamp(q); } };
+  const shopR = (x, y0, y1, z0, z1, n) => { for (let k = 0; k < n; k++) { const a = y1 - ((y1 - y0) * (k + 0.06)) / n, b = y1 - ((y1 - y0) * (k + 0.94)) / n, q = [P(x, a, z0), P(x, b, z0), P(x, b, z1), P(x, a, z1)]; poly(g, q, vgrad(g, q[2][1], q[0][1], ...T[1])); lamp(q); } };
   // 벽을 두르는 얇은 띠(차양·층 구분). 앞쪽 두 면에만 붙인다 — 바닥 전체 크기의 판을 쓰면 윗면이 벽을 덮어 버린다
   const band = (x0, y0, x1, y1, z, t, d, c) => { slab(x0, y1, x1, y1 + d, z, t, c); slab(x1, y0, x1 + d, y1 + d, z, t, c); };
   const shrub = (x, y, q = 1) => { const [a, b] = P(x, y, 0); for (let k = 0; k < 14; k++) { const t = r(); g.fillStyle = hsl(100 + r() * 20, 30, 16 + t * 18); g.beginPath(); g.ellipse(a + (r() - 0.5) * 4 * q, b - 1 - t * 2.4 * q, 0.9 * q, 0.7 * q, 0, 0, 6.283); g.fill(); } };

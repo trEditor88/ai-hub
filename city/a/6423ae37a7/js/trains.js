@@ -190,6 +190,19 @@ export class Trains {
 
   // 차지한 칸: 앞으로 갈 칸부터 꼬리 다음 칸까지
   occupied(tr) { return tr.trail.slice(0, Math.floor(this.tailDist(tr)) + 2); }
+  // 차단기가 내려가 있는 도로 칸: 열차가 있거나 두어 칸 안에 닿을 수 있는 건널목 (traffic.js 의 차가 그 앞에 선다)
+  gates(out) {
+    out.clear();
+    const w = this.world; if (!w) return out;
+    const add = (i) => { if (w.road[i]) out.add(i); };
+    for (const tr of this.list) {
+      this.occupied(tr).forEach(add);
+      if (tr.waited > 0.3) continue; // 막혀 서 있으면 앞쪽은 열어 둔다
+      let edge = [[tr.trail[0], tr.trail[1]]];
+      for (let k = 0; k < 3; k++) { const next = []; for (const [i, from] of edge) for (const j of this.neighbors(i)) if (j !== from) { add(j); next.push([j, i]); } edge = next; }
+    }
+    return out;
+  }
   headDist(tr) { return 1 - tr.t; }               // trail[0] 에서 머리 차량 중심까지의 거리
   tailDist(tr) { return tr.ds[tr.cars - 1]; }
   // 차량 위치를 곡선을 따라 잰 실제 거리로 배치한다 (곡선에서 차량이 서로 파고들지 않게). 열차가 움직일 때만 다시 계산

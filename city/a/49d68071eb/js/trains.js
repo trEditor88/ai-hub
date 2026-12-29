@@ -175,7 +175,10 @@ export class Trains {
       for (const b of w.buildings) if (b.railOk) lines.add(b.railComp);
       this.tiles = [];
       if (lines.size && game.railComp) for (let i = 0; i < w.N; i++) if (w.rail[i] && lines.has(game.railComp[i])) this.tiles.push(i);
-      this.list = this.list.filter((t) => this.occupied(t).every((i) => w.rail[i]));
+      // 선로 덩어리마다 다닐 수 있는 열차 수 (짧은 외길에 둘을 넣으면 마주 보고 오가기만 한다)
+      const size = new Map(); for (const i of this.tiles) { const c = game.railComp[i]; size.set(c, (size.get(c) || 0) + 1); }
+      this.comp = game.railComp; this.room = new Map([...size].map(([c, n]) => [c, Math.max(1, Math.round(n / 45))]));
+      this.list = this.list.filter((t) => this.occupied(t).every((i) => w.rail[i] && this.room.has(this.comp[i]))); // 역에서 끊긴 선로 위의 열차도 치운다
     }
     const target = this.tiles.length < 8 ? 0 : Math.min(maxTrains, Math.max(1, Math.round(this.tiles.length / 45)));
     if (this.list.length > target) this.list.length = target;
@@ -233,6 +236,7 @@ export class Trains {
     for (let attempt = 0; attempt < 6; attempt++) {
       const start = tiles[(Math.random() * tiles.length) | 0];
       if (this.busy(start)) continue;
+      if (this.room) { const c = this.comp[start]; if (this.list.filter((t) => this.comp[t.trail[0]] === c).length >= this.room.get(c)) continue; }
       const cars = 3 + ((Math.random() * 3) | 0), need = Math.ceil((cars - 1) * SP * 1.25) + 3;
       const trail = [start];
       while (trail.length < need) {
@@ -261,7 +265,8 @@ export class Trains {
       const free = all.filter((j) => !own.includes(j) && !this.busy(j, tr));
       if (!free.length) {
         tr.t = 1; moved = false; this.layout(tr);
-        tr.blocked += dt; tr.waited += dt;
+        if (all.length) { tr.blocked += dt; tr.run = 0; } // 막다른 선로에서 돌아 나오는 것은 막힌 것이 아니다
+        tr.waited += dt;
         // 막다른 선로면 바로, 다른 열차에 막혔으면 잠시 기다렸다가 되돌아간다
         if (!all.length || tr.waited > tr.patience) { tr.t = 1; this.reverse(tr); tr.waited = 0; }
         return;
@@ -271,10 +276,11 @@ export class Trains {
       const keep = Math.ceil((tr.cars - 1) * SP * 1.25) + 4;
       if (tr.trail.length > keep) tr.trail.length = keep;
       t -= 1;
+      if ((tr.run = (tr.run || 0) + 1) > 12) tr.blocked = 0; // 한참 달렸을 때만 풀린 것으로 친다 (되돌아 몇 칸 갔다가 또 막히는 것은 이어서 센다)
     }
     tr.t = t;
     this.layout(tr);
-    if (moved) { tr.blocked = 0; tr.waited = 0; }
+    if (moved) tr.waited = 0;
   }
 
   // 꼬리를 새 머리로

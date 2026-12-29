@@ -74,8 +74,11 @@ export function write(key, data, meta) {
   let e = latest(key);
   if (!e) { e = { key, cloudId: null, owner: null, cloudAt: 0, syncedAt: 0 }; load().push(e); }
   Object.assign(e, meta, { updated: Math.max(Date.now(), (e.updated || 0) + 1), evicted: false }); // 저장할 때마다 반드시 달라진다 (main.js 가 다른 창의 저장을 알아보는 표시)
-  persist();
-  return true;
+  if (persist()) return true;
+  cache = null; // 목록을 못 썼다. 이미 목록에 있던 도시는 데이터가 새것이니 괜찮지만, 새 도시는 열 길이 없으므로 실패로 알린다
+  if (latest(key)) return true;
+  localStorage.removeItem(PFX + key);
+  return false;
 }
 
 // 저장 데이터의 건물 인구 합 (예전 저장본은 인구를 따로 기록하지 않았다)

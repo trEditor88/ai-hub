@@ -69,8 +69,9 @@ const app = {
     }
     if (!data || !e) { alert('이 도시의 저장 데이터를 찾지 못했습니다.' + (this.auth.noServer ? '' : ' (로그인이 필요할 수 있어요)')); return false; }
     if (this.game && this.cityKey && this.cityKey !== e.key) this.leaveCity();
+    const was = this.game ? this.cityKey : null;
     this.cityKey = e.key;
-    if (!this.loadData(data)) { this.cityKey = null; return false; }
+    if (!this.loadData(data)) { this.cityKey = was; return false; } // 하던 도시는 그대로 저장된다
     Cities.patch(e.key, { opened: Date.now() });
     this.based();
     this.auth.lastCloudSave = Date.now();
@@ -114,6 +115,7 @@ const app = {
       return true;
     } catch (e) {
       console.error('load failed', e);
+      if (this.game) setMapSize(this.game.world.W, this.game.world.H); // 열다 만 도시의 크기가 지금 도시에 남지 않게
       this.ui && this.ui.toast('⚠️ 저장 데이터를 불러오지 못했습니다', 'bad');
       return false;
     }
@@ -146,7 +148,10 @@ const app = {
 기존 도시는 그대로 유지되고, 되돌릴 수 없습니다.`)) return;
     const R = this.renderer, [tx, ty] = R.screenToTile(R.cw / 2, R.ch / 2), z = R.cam.z;
     const snap = this.snapshot();
-    const { data, dy } = expandWorldData(snap.world, nx);
+    snap.state = JSON.parse(JSON.stringify(snap.state)); // 실패해도 지금 도시의 반란 좌표가 밀리지 않게 복사본에서 옮긴다
+    let made;
+    try { made = expandWorldData(snap.world, nx); } catch (e) { console.error('expand failed', e); setMapSize(g.world.W, g.world.H); this.ui.toast('⚠️ 맵을 넓히지 못했습니다', 'bad'); return; }
+    const { data, dy } = made;
     snap.world = data;
     const mu = snap.state.mutiny; // 반란 부대의 좌표도 함께 옮긴다
     if (mu) for (const p of [mu.from, mu.goal, ...mu.units]) { p.y += dy; if (p.w) p.w = null; }

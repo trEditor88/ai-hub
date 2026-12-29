@@ -22,7 +22,7 @@ export class Input {
     c.addEventListener('pointerdown', (e) => this.down(e));
     window.addEventListener('pointermove', (e) => this.move(e));
     window.addEventListener('pointerup', (e) => this.up(e));
-    window.addEventListener('pointercancel', (e) => this.up(e));
+    window.addEventListener('pointercancel', (e) => this.cancel(e));
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = c.getBoundingClientRect(), R = this.app.renderer;
@@ -82,6 +82,7 @@ export class Input {
       return;
     }
     if (e.button === 0 && this.tool) {
+      if (this.pending && !(this.touch && this.app.device.confirm)) this.cancelPending(); // 마우스로 새로 짓기 시작하면 ✓ 를 기다리던 것은 버린다
       const t = this.r.screenToTile(...p);
       this.drag = { start: t, end: t };
       this.updatePreview();
@@ -117,6 +118,10 @@ export class Input {
 
   up(e) {
     this.pointers.delete(e.pointerId);
+    if (this.pinch && this.pointers.size === 1 && !this.tool) { // 두 손가락 가운데 하나만 뗐다: 남은 손가락으로 이어서 화면을 끈다
+      const [q] = this.pointers.values(); this.pinch = null; this.pan = { x: q[0], y: q[1], moved: 99, click: false };
+      return;
+    }
     if (this.pointers.size < 2) this.pinch = null;
     if (this.pan) {
       if (this.pan.click && this.pan.moved < 6) {
@@ -141,6 +146,15 @@ export class Input {
     }
   }
 
+  // 시스템이 손가락을 가로챘다(알림, 가장자리 제스처): 하던 끌기는 없던 일로 한다. 남겨 두면 다음에 아무 단추나 누를 때 지어지거나 철거된다
+  cancel(e) {
+    if (!this.pointers.delete(e.pointerId)) return;
+    if (this.pointers.size < 2) this.pinch = null;
+    this.drag = null; this.pan = null;
+    this.canvas.style.cursor = this.tool ? 'crosshair' : 'grab';
+    this.updatePreview();
+  }
+
   confirmPending() {
     if (!this.pending) return;
     this.drag = this.pending;
@@ -161,20 +175,22 @@ export class Input {
     if (!isDown) { this.keys.delete(k); return; } // 입력칸에서 떼어도 놓는다
     if (isField(e.target)) return;
     if (isDown) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // 브라우저 단축키(Ctrl+B 등)는 건드리지 않는다
+      if (e.repeat && k !== 'q' && k !== 'e') { if (k === ' ') e.preventDefault(); return; } // 누르고 있어도 켜고 끄는 것은 한 번만
       if (k === 'escape') { this.app.ui.selectTool(null); this.app.ui.closePanels(); }
       else if (k === ' ') { e.preventDefault(); this.app.ui.togglePause(); }
-      else if (k >= '1' && k <= '9' && !e.ctrlKey) this.app.ui.hotkeyGroup(+k - 1);
-      else if (k === '0' && !e.ctrlKey) this.app.ui.hotkeyGroup(9);
-      else if (k === '-' && !e.ctrlKey) this.app.ui.hotkeyGroup(10);
-      else if (k === '=' && !e.ctrlKey) this.app.ui.hotkeyGroup(11);
+      else if (k >= '1' && k <= '9') this.app.ui.hotkeyGroup(+k - 1);
+      else if (k === '0') this.app.ui.hotkeyGroup(9);
+      else if (k === '-') this.app.ui.hotkeyGroup(10);
+      else if (k === '=') this.app.ui.hotkeyGroup(11);
       else if (k === 'b') this.app.ui.selectToolById('bulldoze');
       else if (k === 'n') this.app.ui.togglePanel('nation');
       else if (k === 'enter' && this.pending) this.confirmPending();
-      else if (k === 'f' && !e.ctrlKey) this.app.ui.focusSearch();
+      else if (k === 'f') this.app.ui.focusSearch();
       else if (k === 'q') this.r.zoomAt(this.r.cw / 2, this.r.ch / 2, 1 / 1.2);
       else if (k === 'e') this.r.zoomAt(this.r.cw / 2, this.r.ch / 2, 1.2);
-      else if (k === 'v' && !e.ctrlKey && !e.metaKey && !e.repeat) this.app.toggle3d(); // 3D 보기
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) this.keys.add(k);
+      else if (k === 'v') this.app.toggle3d(); // 3D 보기
+      this.keys.add(k);
     }
   }
 

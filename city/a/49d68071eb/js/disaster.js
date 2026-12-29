@@ -49,7 +49,8 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
   const w = game.world, near = buildingsNear(w, x, y, T.burn, T.square), out = { hit: near.length, killed: 0, burned: 0, hurt: 0, flooded: 0, joined: false };
   const at = { x, y };
   for (const { b, d } of near) {
-    out.hurt += 6 + (b.pop || 0) * (d < T.kill ? 0.6 : 0.25) + (b.jobs || 0) * (d < T.kill ? 0.4 : 0.12);
+    // 버려진 건물에는 사람이 없고, 이미 불타는 건물은 거의 다 빠져나왔다
+    out.hurt += (b.abandoned ? 0 : b.burning ? 0.15 : 1) * (6 + (b.pop || 0) * (d < T.kill ? 0.6 : 0.25) + (b.jobs || 0) * (d < T.kill ? 0.4 : 0.12));
     // 한가운데는 무너지고, 바깥은 불이 붙는다. 큰 시설은 가장자리를 맞으면 버틴다
     if (d < T.kill || (!b.def && d < T.half && rnd() < 0.5)) { w.clearZone(b); w.wreck(b, true, d < T.kill * 0.75 && (T.nuke || T.kill > 2) ? 2 : 1); out.killed++; }
     else {
@@ -83,9 +84,9 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
   }
   w.version++; w.structVersion++;
   if (near.length) {
-    overload(game, x, y, out.hurt, out.burned + out.killed);
+    const full = overload(game, x, y, out.hurt, out.burned + out.killed, T.nuke);
     game.notify(`${T.nuke ? '☢️ 핵폭발! 35×35칸 피해 —' : `💥 ${T.name} 명중!`} 건물 ${out.killed}채 파괴 · ${out.burned}채 화재 · 부상자 ${out.hurt.toLocaleString()}명`, 'bad', at);
-    game.notify('🚨 재난 사태! 가까운 병원과 소방서가 포화 상태입니다', 'bad', at);
+    if (full.length) game.notify(`🚨 재난 사태! 가까운 ${full.length > 1 ? '병원과 소방서가' : full[0] === 'health' ? '병원이' : '소방서가'} 포화 상태입니다`, 'bad', at);
   }
   if (out.flooded) game.notify(`🌊 물가가 ${out.flooded}칸 넓어졌습니다${out.joined ? ' — 떨어져 있던 물이 하나로 이어졌습니다!' : ''}`, 'info', at);
   else if (!near.length) game.notify(out.roads ? `💥 도로 ${out.roads}칸이 파괴되었습니다` : '💥 빈 땅에 명중했습니다', 'info', at);
@@ -132,6 +133,7 @@ function flood(w, x, y, rnd, T) {
   };
   for (let ty = y - C; ty <= y + C; ty++) for (let tx = x - C; tx <= x + C; tx++) if (Math.hypot(tx - x, ty - y) < T.crater - 0.35 + rnd() * 0.6) dig(tx, ty);
   for (const q of nearest.values()) for (const [px, py] of w.roadPath(x, y, q.x, q.y)) {
+    if (!w.inb(px, py) || !free(w, w.idx(px, py)) && w.terrain[w.idx(px, py)] !== TERRAIN.WATER) break; // 건물이나 길에 막히면 물길도 거기서 끝난다
     dig(px, py);
     if (rnd() < 0.5) dig(px + (rnd() < 0.5 ? 1 : -1), py);
     if (rnd() < 0.5) dig(px, py + (rnd() < 0.5 ? 1 : -1));
@@ -156,18 +158,26 @@ function flood(w, x, y, rnd, T) {
 // ───────── 병원·소방 포화 ─────────
 // state.crisis = { load: { 건물 id: 부하(1 = 정원) }, shock: 행복도 충격 }
 const KINDS = ['health', 'fire'];
-export function overload(game, x, y, hurt, fires) {
+// 한 번 맞았을 때 가까운 시설에 더해지는 부하(1 = 정원). 실제 부상자·화재 수 ÷ 정원이고, 핵은 아무리 적어도 nukeMin 만큼 찬다
+// 예전 규칙(집 한 채만 맞아도 정원 초과)으로 되돌리려면 min 을 1.35 로
+const LOAD = { min: 0, nukeMin: 1.35, max: 3 };
+// 정원을 넘긴 시설의 종류를 돌려준다
+export function overload(game, x, y, hurt, fires, nuke = false) {
+  const full = [];
   const c = game.state.crisis || (game.state.crisis = { load: {}, shock: 0 });
   for (const kind of KINDS) {
     // 가장 가까운 네 곳이 환자와 출동을 나눠 맡는다
-    const near = game.world.buildings.filter((b) => b.def && b.def.cover === kind)
+    const near = game.world.buildings.filter((b) => b.def && b.def.cover === kind && !b.burning && !b.abandoned)
       .map((b) => ({ b, d: distTo(b, x, y) })).sort((a, b) => a.d - b.d).slice(0, 4);
     if (!near.length) { c.shock += 5; continue; }
     const cap = near.reduce((s, q) => s + q.b.def.radius * (kind === 'health' ? 6 : 0.35), 0), need = kind === 'health' ? hurt : fires;
-    const base = clamp(need / cap, 1.35, 3);
+    if (!(need > 0)) continue;
+    const base = clamp(need / cap, nuke ? LOAD.nukeMin : LOAD.min, LOAD.max);
     near.forEach(({ b }, k) => { c.load[b.id] = Math.min(4, (c.load[b.id] || 0) + base * (1 - k * 0.06)); });
+    if (near.some(({ b }) => c.load[b.id] > 1)) full.push(kind);
   }
   c.shock = Math.min(25, c.shock + 6 + Math.min(8, hurt / 100));
+  return full;
 }
 export const loadOf = (game, b) => (game.state.crisis && game.state.crisis.load[b.id]) || 0;
 // 포화된 시설은 정원만큼만 돌본다 → 그만큼 범위 효과가 줄어 다른 불도 끄기 어려워진다
@@ -187,9 +197,9 @@ export function crisisLoads(game) {
 export function crisisTick(game) {
   const c = game.state.crisis;
   if (!c) return;
-  const was = Object.values(c.load).some((l) => l > 1), alive = new Set(game.facilities().map((b) => String(b.id)));
-  for (const id in c.load) { c.load[id] -= 0.03; if (c.load[id] <= 0 || !alive.has(id)) delete c.load[id]; }
+  let eased = false; const alive = new Set(game.facilities().map((b) => String(b.id)));
+  for (const id in c.load) { const was = c.load[id] > 1; c.load[id] -= 0.03; if (was && c.load[id] <= 1 && alive.has(id)) eased = true; if (c.load[id] <= 0 || !alive.has(id)) delete c.load[id]; }
   c.shock = Math.max(0, c.shock - 0.2);
-  if (was && !Object.values(c.load).some((l) => l > 1)) game.notify('🏥 병원과 소방서의 포화 상태가 풀렸습니다', 'good');
+  if (eased && !Object.values(c.load).some((l) => l > 1)) game.notify('🏥 병원과 소방서의 포화 상태가 풀렸습니다', 'good');
   if (!c.shock && !Object.keys(c.load).length) game.state.crisis = null;
 }

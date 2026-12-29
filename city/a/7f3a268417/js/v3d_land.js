@@ -2,7 +2,7 @@
 // 그 너머는 땅 셰이더(view3d.js country)가 논밭과 숲으로 칠한다. 보여 주기만 하고 게임 자료는 건드리지 않는다.
 import { W, H, TERRAIN } from './config.js';
 import { mulberry32, terrainField } from './world.js';
-import { blob, revolve, MAT } from './v3d_mesh.js';
+import { blob, revolve, MAT, Mesh, VB } from './v3d_mesh.js';
 import { InstSet, model } from './v3d_inst.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -77,6 +77,44 @@ export class Land {
       if (sec.to.some((v, k) => v > sec.from[k])) this.secs.push(sec);
     }
     for (const s of this.sets) s.upload();
+    this.hills(world);
+  }
+
+  // 맵 밖의 산줄기: 맵을 둘러싼 고리 모양 땅. 바다 쪽(동쪽)과 고속도로·선로가 나가는 쪽은 비워 둔다
+  hills(world) {
+    const gl = this.gl, rng = mulberry32(world.seed ^ 0x5bd1), P = []; for (let k = 0; k < 512; k++) P.push(rng());
+    const lat = (x, y) => P[((x * 73 + y * 179) & 511)], ns = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = sm(0, 1, x - i), v = sm(0, 1, y - j); return (lat(i, j) * (1 - u) + lat(i + 1, j) * u) * (1 - v) + (lat(i, j + 1) * (1 - u) + lat(i + 1, j + 1) * u) * v; };
+    const NA = this.lite ? 160 : 320, NR = this.lite ? 13 : 24, D0 = this.M + 6, D1 = D0 + 250, m = new Mesh(NA * NR + NR), tall = 0.75 + rng() * 0.5;
+    const gaps = []; // 길이 나가는 자리 [x, z, 방향]
+    const isOut = (i) => world.road[i] === 3 || world.road[i] === 6 || world.rail[i];
+    for (let y = 0; y < H; y++) { if (isOut(y * W)) gaps.push([-1, y]); if (isOut(y * W + W - 1)) gaps.push([1, y]); }
+    for (let x = 0; x < W; x++) { if (isOut(x)) gaps.push([-2, x]); if (isOut((H - 1) * W + x)) gaps.push([2, x]); }
+    const row = [];
+    for (let a = 0; a <= NA; a++) {
+      const t = ((a % NA) / NA) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t), e = Math.min(W / 2 / Math.max(1e-6, Math.abs(c)), H / 2 / Math.max(1e-6, Math.abs(s)), Math.hypot(W, H) / 2 * 0.86);
+      const line = [];
+      for (let k = 0; k < NR; k++) {
+        const q = k / (NR - 1), d = e + D0 + (D1 - D0) * q, x = W / 2 + c * d, z = H / 2 + s * d;
+        let h = 0; for (let o = 0, f = 0.013, g = 1; o < 5; o++, f *= 2.1, g *= 0.5) h += g * (1 - Math.abs(ns(x * f + 90, z * f + 90) * 2 - 1)); // 능선이 선 무늬
+        const prof = sm(0, 0.42, q) * (1 - 0.75 * sm(0.62, 1, q)); let cut = W >= 120 ? 1 - sm(W - 40, W + 30, x) : 1;
+        for (const [side, p] of gaps) { const along = Math.abs(side) === 1 ? z - p : x - p, on = side === -1 ? x < 0 : side === 1 ? x > W : side === -2 ? z < 0 : z > H; if (on) cut = Math.min(cut, sm(8, 46, Math.abs(along))); }
+        const big = 0.35 + 0.65 * sm(0.3, 0.75, ns(x * 0.006 + 5, z * 0.006 + 5));
+        line.push([x, Math.max(0, h - 0.8) * 26 * prof * cut * big * tall - 0.6, z]);
+      }
+      row.push(line);
+    }
+    for (let a = 0; a <= NA; a++) for (let k = 0; k < NR; k++) {
+      const A = row[(a - 1 + NA) % NA][k], B = row[(a + 1) % NA][k], C = row[a][Math.max(0, k - 1)], D = row[a][Math.min(NR - 1, k + 1)], u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [D[0] - C[0], D[1] - C[1], D[2] - C[2]];
+      let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const l = Math.hypot(...n) * (n[1] < 0 ? -1 : 1) || 1; n = n.map((q) => q / l);
+      const p = row[a][k]; m.v(p[0], p[1], p[2], n[0], n[1], n[2], MAT.HILL, ONE, clamp(p[1] / 60, 0, 1));
+    }
+    for (let a = 0; a < NA; a++) for (let k = 0; k + 1 < NR; k++) { const i = a * NR + k; m.quad(i, i + NR, i + NR + 1, i + 1); }
+    if (this.hill) { gl.deleteVertexArray(this.hill.vao); gl.deleteBuffer(this.hill.vb); gl.deleteBuffer(this.hill.ib); }
+    const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer(); gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, m.u.subarray(0, m.n * VB), gl.STATIC_DRAW);
+    for (const [l, n, t, z, o] of [[0, 3, gl.FLOAT, false, 0], [1, 4, gl.BYTE, true, 12], [2, 4, gl.UNSIGNED_BYTE, true, 16], [3, 4, gl.UNSIGNED_SHORT, false, 20]]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, t, z, VB, o); }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx.subarray(0, m.ni), gl.STATIC_DRAW); gl.bindVertexArray(null);
+    this.hill = { vao, vb, ib, ni: m.ni };
   }
 
   draw(see) { for (const s of this.secs) if (see(s)) this.sets.forEach((set, k) => set.draw(s.from[k], s.to[k] - s.from[k])); }

@@ -7,6 +7,8 @@
 import { W, H, isHW, TERRAIN } from './config.js';
 import { TYPES as CAR } from './vehicles.js';
 import { Cars3D } from './v3d_cars.js';
+import { Movers3D } from './v3d_movers.js';
+import { Rain3D } from './v3d_rain.js';
 import { ZS } from './cap3d.js';
 import { VB, CHUNK, chunkSigs, buildChunk, buildingProto } from './v3d_mesh.js';
 import { FX3D, LIGHT_GLSL } from './v3d_fx.js';
@@ -36,8 +38,8 @@ const M = {
 // ───────── 셰이더 ─────────
 const COMMON = `#version 300 es
 precision highp float; precision highp sampler2DShadow;
-uniform vec3 uSun, uSunCol, uAmbSky, uAmbGnd, uFogCol, uCam, uSkyRef;
-uniform float uFogDen, uNight, uTime, uShadowOn, uLit, uSTex;
+uniform vec3 uSun, uSunCol, uAmbSky, uAmbGnd, uFogCol, uCam, uSkyRef, uZen, uHor;
+uniform float uCloud, uWet, uCover, uFogDen, uNight, uTime, uShadowOn, uLit, uSTex;
 uniform mat4 uSVP; uniform sampler2DShadow uShadow;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
@@ -52,13 +54,16 @@ float shadowAt(vec3 wp, float ndl){
   vec2 e = abs(c.xy - .5) * 2.;
   return mix(s / 9., 1., smoothstep(.88, 1., max(e.x, e.y)));
 }
+vec3 skyAt(vec3 r){ return mix(uFogCol, mix(uHor, uZen, pow(clamp(r.y, 0., 1.), .45)), smoothstep(-.02, .06, r.y)); }
+// 땅에 흘러가는 구름 그늘
+float cloudShade(vec2 p){ float d = vnoise(p * .04 + uTime * vec2(.03, .012)) * .66 + vnoise(p * .1 - uTime * .015 + 7.) * .34; return 1. - .5 * (1. - uNight) * smoothstep(mix(.66, .3, uCloud), mix(.84, .6, uCloud), d); }
 ${LIGHT_GLSL}vec3 lit(vec3 alb, vec3 n, vec3 wp, float ao, float wrap){
   float d = dot(n, uSun), ndl = clamp(d * (1. - wrap) + wrap, 0., 1.);
   float sh = shadowAt(wp + n * .03, max(d, 0.));
   vec3 amb = mix(uAmbGnd, uAmbSky, n.y * .5 + .5) * ao;
-  return alb * (amb + uSunCol * ndl * mix(1., sh, uShadowOn) + glowAt(wp, n));
+  return alb * (amb + uSunCol * ndl * mix(1., sh, uShadowOn) * cloudShade(wp.xz) + glowAt(wp, n));
 }
-vec3 fogged(vec3 c, vec3 wp){ float d = length(wp - uCam); return mix(c, uFogCol, 1. - exp(-pow(d * uFogDen, 1.5))); }
+vec3 fogged(vec3 c, vec3 wp){ vec3 v = wp - uCam; float d = length(v); return mix(c, uFogCol + uSunCol * pow(max(dot(v / d, uSun), 0.), 5.) * .09 * (1. - uNight), 1. - exp(-pow(d * uFogDen, 1.5))); }
 vec3 tone(vec3 x){ x *= .56; vec3 a = x * (2.51 * x + .03), b = x * (2.43 * x + .59) + .14; return pow(clamp(a / b, 0., 1.), vec3(1. / 2.2)); }
 vec3 lin(vec3 c){ return c * (c * (c * .305306011 + .682171111) + .012522878); }
 `;
@@ -87,20 +92,34 @@ void main(){
   if (vMat == 1.) { // 창문 격자: 칸마다 유리 한 장, 밤에는 일부만 불이 켜진다
     vec2 cell = floor(vUV), f = fract(vUV) - .5;
     if (abs(f.x) > vFr.x * .5 || abs(f.y) > vFr.y * .5) discard;
-    float h = hash(cell + vSeed * .137), fr = pow(1. - max(dot(n, V), 0.), 3.);
-    alb = mix(alb * .6, uSkyRef * .8, .07 + .6 * fr);
-    vec3 warm = mix(vec3(1., .74, .40), vec3(.72, .86, 1.), step(.82, hash(cell * 1.7 + vSeed)));
-    em = (vSeed < 65000. ? step(h, uLit) : 0.) * warm * (1.1 + 1.0 * hash(cell + 3.1)) * uNight; ao = 1.;
+    float h = hash(cell + vSeed * .137), h2 = hash(cell * 1.7 + vSeed * .31), fr = pow(1. - max(dot(n, V), 0.), 3.), wall = smoothstep(.62, .9, vFr.x) * smoothstep(.5, .8, vFr.y);
+    // 낮: 창마다 유리가 아주 조금씩 기울어 하늘·건너편·해가 다르게 비친다. 통유리 건물일수록 많이 비친다
+    vec3 g = normalize(n + (vec3(h, hash(cell + 9.1), h2) - .5) * .05), rf = reflect(-V, g);
+    vec3 env = rf.y > 0. ? skyAt(rf) * (.8 + .35 * fbm(rf.xz / (rf.y + .3) * 1.5 + uTime * .006)) : mix(uFogCol * .5, uAmbGnd * .6, clamp(-rf.y * 3., 0., 1.));
+    alb = mix(alb * .55, vec3(.02), wall * .5);
+    em = env * (.10 + .22 * wall + .62 * fr) * (h2 < .2 ? .55 : 1.) + uSunCol * pow(max(dot(rf, uSun), 0.), 420.) * 5. * shadowAt(vW + n * .03, 1.);
+    // 밤: 창마다 켜지는 때·밝기·빛깔이 다르고, 사무실은 한 층이 통째로 켜져 있기도 하다
+    float busy = .55 + .9 * hash(vec2(vSeed, 4.7)), on = step(h, uLit * busy + .06 * sin(uTime * .03 + h2 * 6.283)), floorOn = wall * step(hash(vec2(cell.y, vSeed)), .16) * step(h, .9);
+    vec3 lampC = h2 < .5 ? vec3(1., .66, .33) : h2 < .78 ? vec3(1., .82, .58) : h2 < .94 ? vec3(.86, .93, 1.) : vec3(.45, .62, 1.) * (.75 + .25 * sin(uTime * 5. + h * 40.));
+    float inside = mix(.55, 1.15, smoothstep(-.5, .45, f.y / max(vFr.y, .1))) * (h2 > .3 && h2 < .42 && f.x > 0. ? .35 : 1.); // 천장 쪽이 밝고, 커튼을 반만 친 집도 있다
+    em += (vSeed < 65000. ? max(on, floorOn) : 0.) * lampC * inside * (.3 + 1.05 * hash(cell + 3.1)) * uNight; ao = 1.;
   } else if (vMat == 2.) { // 밤에만 켜지는 불빛 면
     if (uNight < .04 || vSeed > 65000. || hash(vec2(vSeed, vSeed * .37)) > uLit + .2) discard;
-    alb = vec3(0.); em = vec3(1., .78, .46) * 1.9 * uNight;
+    alb = vec3(0.); em = vec3(1., .74, .42) * 1.25 * uNight;
   } else if (vMat == 3.) { wrap = .45; alb *= .85 + .3 * hash(floor(vW.xz * 9.)); }
   else if (vMat == 5.) { float fr = pow(1. - max(dot(n, V), 0.), 4.); em = uSkyRef * (.05 + .45 * fr) * (.4 + .6 * max(n.y, 0.)) + uSunCol * pow(max(dot(reflect(-uSun, n), V), 0.), 60.) * .5 * shadowAt(vW, 1.); } // 자동차 칠: 하늘과 해가 비친다
   else if (vMat == 6.) alb = mix(vec3(.02, .03, .04), uSkyRef, .15 + .6 * pow(1. - max(dot(n, V), 0.), 3.)); // 차창
   else if (vMat == 7.) { // 등: 켜지는 방식은 v3d_inst.js BULB
     float m = floor(vUV.y * 256. + .5), on = m == 0. ? uNight : m == 1. ? vSeed : m == 2. ? 1. : abs(vSeed - (m - 2.)) < .5 ? 1. : 0.;
-    em = alb * vUV.x * on; alb *= .35;
+    em = alb * vUV.x * on; alb = m == 0. ? mix(vec3(.02), uSkyRef, .28) : alb * .3;
   }
+  if (vMat == 8.) { // 맵 밖 산: 숲과 바위
+    float hgt = vC.a * 60., k = fbm(vW.xz * .16), d = vnoise(vW.xz * 1.1 + vW.y); ao = 1.;
+    vec3 wood = mix(vec3(.045, .085, .035), vec3(.10, .15, .06), d) * (.8 + .5 * k), rock = vec3(.24, .22, .20) * (.7 + .6 * d);
+    alb = mix(wood, rock, smoothstep(.62, .5, n.y + .22 * (k - .5)) * .8 + .5 * smoothstep(18., 28., hgt + k * 10.)); alb = mix(alb, vec3(.86, .89, .93), smoothstep(27., 32., hgt + k * 6.) * smoothstep(.45, .7, n.y));
+  }
+  if (uCover > .01 && (vMat == 0. || vMat == 3. || vMat == 8.)) alb = mix(alb, vec3(.86, .89, .94), uCover * smoothstep(.2, .55, n.y + .25 * (vnoise(vW.xz * 9.) - .5)) * (vMat == 3. ? .75 : .95)); // 쌓인 눈
+  if (uWet > .01 && vMat == 0.) { alb *= 1. - .28 * uWet; em += skyAt(reflect(-V, n)) * uWet * .22 * smoothstep(.7, 1., n.y) * pow(1. - max(dot(n, V), 0.), 3.); }
   vec3 c = lit(alb, n, vW, ao, wrap) + em;
   o = vec4(tone(fogged(c, vW)), 1.);
 }`;
@@ -177,7 +196,7 @@ void main(){
   }
   if (ruin) alb = mix(alb, mix(vec3(.20, .17, .15), vec3(.40, .36, .31), smoothstep(.3, .75, n2 + (n3 - .5) * .3)), .9); // 그을린 흙과 부스러기
   float ao = 1. - .42 * smoothstep(.05, .75, soft.b) * (bld ? .5 : 1.);
-  vec3 n = vec3(0., 1., 0.); float water = 0., spec = 0.;
+  vec3 n = vec3(0., 1., 0.); float water = 0., spec = 0., track = 1.;
 
   if (road > 0) {
     bool hw = road == 3 || road == 6;
@@ -225,6 +244,7 @@ void main(){
       vec2 c = vec2(E ? .5 : -.5, S ? .5 : -.5); float r = length(q - c);
       alb = mix(alb, hw || road == 5 ? vec3(.62, .62, .6) : yel, band(r, .5, hw ? .028 : .009));
     }
+    if (edge < .5) track = axX || axY ? .25 + .5 * smoothstep(.05, .16, abs(abs(axX ? q.y : q.x) - .17)) : .35; // 눈길의 바퀴 자국
     alb = mix(alb, asph * .97, smoothstep(.035, .16, px)); // 멀리서는 차선이 자글거리지 않게 아스팔트 색에 묻힌다
     if (edge > .5) { // 보도: 판석 줄눈 + 연석
       vec2 g = abs(fract(p * 6.) - .5);
@@ -245,18 +265,22 @@ void main(){
 
   alb = lin(alb);
   vec3 V = normalize(uCam - vW), c;
+  float puddle = uWet * (road > 0 || lot || bld ? smoothstep(.42, .62, fbm(p * 2.3 + 60.) + .12 * uWet) : 0.); // 젖은 길: 색이 짙어지고 고인 물에 하늘이 비친다
+  if (uWet > .01 && water < .5) alb *= 1. - uWet * (road > 0 ? .42 : .22) - puddle * .18;
+  if (uCover > .01) { alb = mix(alb, vec3(.84, .88, .95) * (.92 + .1 * n2), clamp(uCover * 1.25 * track - (1. - uCover) * n2 * .8, 0., 1.)); } // 눈: 길에는 바퀴 자국이 남는다
   if (water > 0.) { // 물: 수심 색 + 잔물결에 비친 하늘 + 햇빛 반짝임 + 물가 거품
     vec2 w1 = p * 1.7 + uTime * vec2(.05, .035), w2 = p * 4.3 - uTime * vec2(.04, .06);
     float e = .08;
     vec2 gr = vec2(fbm(w1 + vec2(e, 0.)) - fbm(w1 - vec2(e, 0.)), fbm(w1 + vec2(0., e)) - fbm(w1 - vec2(0., e))) * 1.6
             + vec2(vnoise(w2 + vec2(e, 0.)) - vnoise(w2 - vec2(e, 0.)), vnoise(w2 + vec2(0., e)) - vnoise(w2 - vec2(0., e))) * .5;
-    vec3 wn = normalize(vec3(-gr.x, .55, -gr.y));
+    gr *= 1. - .9 * smoothstep(.02, .3, px); // 멀리서는 물결이 고르게 뭉갠 거울처럼
+    vec3 wn = normalize(vec3(-gr.x, .55, -gr.y)), rf = reflect(-V, wn); rf.y = abs(rf.y);
     float depth = smoothstep(.5, 1., soft.a);
     vec3 wc = mix(vec3(.10, .24, .23), vec3(.022, .085, .145), depth);
     float fr = .04 + .96 * pow(1. - max(dot(V, wn), 0.), 4.);
     float shw = shadowAt(vW, 1.);
     vec3 wl = wc * (mix(uAmbGnd, uAmbSky, .9) + uSunCol * max(uSun.y, 0.) * mix(.45, 1., shw));
-    wl = mix(wl, uSkyRef * 1.15, clamp(fr, 0., 1.) * .8);
+    wl = mix(wl, skyAt(rf) * .95, clamp(fr, 0., 1.) * .8);
     float sp = pow(max(dot(reflect(-uSun, wn), V), 0.), 220.);
     wl += uSunCol * sp * 1.6 * shw;
     wl += glowAt(vW, vec3(0., 1., 0.)) * .22;
@@ -264,6 +288,7 @@ void main(){
     wl = mix(wl, vec3(.9, .95, 1.) * (uAmbSky + uSunCol * .6), foam * .45);
     c = mix(lit(alb, n, vW, ao, 0.), wl, water);
   } else c = lit(alb, n, vW, ao, 0.);
+  if (uWet > .01 && water < .5) { vec3 rf = reflect(-V, normalize(vec3((n3 - .5) * .05, 1., (n2 - .5) * .05))); float fr = .03 + .97 * pow(1. - max(V.y, 0.), 4.); c += (skyAt(rf) * .8 + uSunCol * pow(max(dot(rf, uSun), 0.), 120.) * 1.4 * (1. - uCloud)) * fr * uWet * (road > 0 ? .3 + .6 * puddle : .06); }
 
   // 밤: 도로를 따라 선 가로등 불빛 (두 칸에 하나)
   if (uNight > .02) {
@@ -277,7 +302,7 @@ void main(){
       float r2 = dot(p - lp, p - lp);
       glow += exp(-r2 * 4.5) * 3.2 + exp(-r2 * 260.) * 9.;
     }
-    c += alb * vec3(1., .72, .38) * glow * uNight * (water > 0. ? .25 : 1.);
+    c += alb * vec3(1., .72, .38) * glow * uNight * (water > 0. ? .25 : road > 0 ? 1. + uWet * 1.2 : .3);
   }
   o = vec4(tone(fogged(c, vW)), 1.);
 }`;
@@ -285,16 +310,34 @@ void main(){
 const SKY_VS = `#version 300 es
 layout(location=0) in vec2 aP; out vec2 vP; void main(){ vP = aP; gl_Position = vec4(aP, .9999, 1.); }`;
 const SKY_FS = COMMON + `
-uniform vec3 uFwd, uRight, uUp, uZen, uHor; uniform vec2 uTan;
+uniform vec3 uFwd, uRight, uUp, uMoon; uniform vec2 uTan;
 in vec2 vP; out vec4 o;
 void main(){
-  vec3 r = normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y);
-  float t = clamp(r.y, 0., 1.);
-  vec3 c = mix(uHor, uZen, pow(t, .45));
-  c = mix(uFogCol, c, smoothstep(-.02, .06, r.y));
-  float s = max(dot(r, uSun), 0.);
-  c += uSunCol * (pow(s, 900.) * 6. + pow(s, 12.) * .10) * (1. - uNight);
-  if (uNight > .3 && r.y > 0.) { vec2 g = floor(r.xz / (r.y + .35) * 160.); c += step(.9965, hash(g)) * uNight * (.4 + .6 * hash(g + 7.)) * smoothstep(0., .25, r.y); }
+  vec3 r = normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y), c = skyAt(r);
+  float s = max(dot(r, uSun), 0.), day = 1. - uNight;
+  c += uSunCol * (smoothstep(.99955, .99985, s) * 9. + pow(s, 900.) * 3. + pow(s, 12.) * .10 + pow(s, 5.) * .09) * day * (1. - uCloud * .7);
+  // 별과 달
+  if (uNight > .05 && r.y > 0.) {
+    vec2 g = r.xz / (r.y + .35) * 150., id = floor(g), q = fract(g) - .5 - (vec2(hash(id + 3.), hash(id + 5.)) - .5) * .6; float h = hash(id);
+    c += step(.992, h) * smoothstep(.32, .05, length(q)) * uNight * (.35 + 1.1 * hash(id + 7.)) * (.8 + .2 * sin(uTime * 3. + h * 900.)) * smoothstep(0., .2, r.y);
+    float m = dot(r, uMoon); const float R = .021;
+    if (m > 0.) {
+      vec3 mx = normalize(cross(vec3(0., 1., 0.), uMoon)), my = cross(uMoon, mx); vec2 d = vec2(dot(r, mx), dot(r, my)) / R; float l = length(d);
+      float disc = 1. - smoothstep(.96, 1.02, l); vec3 mn = vec3(d, sqrt(max(0., 1. - l * l)));
+      float ph = smoothstep(-.05, .25, dot(mn, normalize(vec3(.75, .25, .62)))), sea = smoothstep(.42, .6, fbm(d * 1.6 + 4.));
+      c = mix(c, vec3(1.25, 1.2, 1.08) * (1. - .33 * sea) * (.05 + .95 * ph), disc * uNight) + vec3(.35, .42, .6) * (exp(-l * .9) * .5 + exp(-l * .16) * .13) * uNight * (1. - disc);
+    }
+  }
+  // 구름: 멀수록 납작하게 겹친다. 해 쪽이 밝고 아래가 어둡다
+  float up = r.y + .10; 
+  if (r.y > 0.) {
+    vec2 p = r.xz / up * 1.15 + uCam.xz * .003 + uTime * vec2(.0065, .0025);
+    float w = fbm(p * .9 + 3.), d = fbm(p * 1.5 + w * .9) + (fbm(p * 6.5) - .47) * .22, th = mix(.60, .26, uCloud);
+    float a = smoothstep(th, th + .17, d) * smoothstep(.0, .09, r.y);
+    float d2 = fbm((p + uSun.xz * .16) * 1.5 + w * .9), lightSide = clamp(.62 + (d - d2) * 2.6, .15, 1.25) * mix(1., .55, smoothstep(th + .1, th + .5, d));
+    vec3 cc = mix(uAmbSky * 1.1 + uHor * .25, uHor * .55, uCloud * .5) + uSunCol * lightSide * .34 * (1. - uCloud * .45);
+    c = mix(c, mix(uFogCol, cc, smoothstep(0., .16, r.y)), a * .93);
+  }
   o = vec4(tone(c), 1.);
 }`;
 
@@ -379,7 +422,7 @@ export class View3D {
       this.pBeam = program(gl, BEAM_VS, BEAM_FS);
       this.lite = ['low', 'lowest'].includes(this.app.gfx.q) || this.app.device.profile === 'mobile';
       this.fx = new FX3D(this, gl, program, COMMON);
-      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl);
+      this.land = new Land(gl, this.lite); this.cars = new Cars3D(gl); this.mov = new Movers3D(gl); this.rain = new Rain3D(gl, program, this.lite);
     } catch (e) { console.error(e); this.gl = null; return false; }
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     // 하늘(화면 전체 삼각형)·땅(넓은 사각형)·빛/연기용 사각형
@@ -516,14 +559,23 @@ export class View3D {
     // 해는 남쪽(2D 그림에서 밝게 칠한 왼쪽 면)에서 비추며 아침→저녁으로 돈다 → 그림자가 화면 옆으로 길게 눕는다. 밤에는 달이 같은 쪽 높이에서 비춘다
     const el = night > 0.5 ? 50 * DEG : Math.max(9, sun * 50) * DEG, az = (108 + (phase - 0.5) * 80) * DEG;
     const dir = [Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)];
-    const day = { sun: [2.3, 2.15, 1.9], sky: [0.30, 0.40, 0.66], gnd: [0.22, 0.20, 0.17], fog: [0.60, 0.72, 0.88], zen: [0.16, 0.36, 0.78], hor: [0.66, 0.79, 0.95] };
-    const gold = { sun: [2.7, 1.45, 0.66], sky: [0.42, 0.40, 0.62], gnd: [0.30, 0.22, 0.2], fog: [0.92, 0.60, 0.42], zen: [0.20, 0.27, 0.56], hor: [1.0, 0.62, 0.36] };
-    const dark = { sun: [0.16, 0.22, 0.36], sky: [0.05, 0.075, 0.16], gnd: [0.03, 0.035, 0.06], fog: [0.02, 0.035, 0.075], zen: [0.006, 0.012, 0.04], hor: [0.03, 0.05, 0.11] };
+    const day = { sun: [2.2, 2.06, 1.82], sky: [0.42, 0.52, 0.76], gnd: [0.33, 0.30, 0.25], fog: [0.52, 0.66, 0.88], zen: [0.09, 0.27, 0.78], hor: [0.50, 0.70, 0.98] };
+    const gold = { sun: [3.0, 1.42, 0.56], sky: [0.50, 0.46, 0.66], gnd: [0.36, 0.27, 0.24], fog: [0.90, 0.47, 0.28], zen: [0.17, 0.25, 0.58], hor: [1.05, 0.50, 0.24] };
+    const dark = { sun: [0.16, 0.22, 0.36], sky: [0.05, 0.075, 0.16], gnd: [0.03, 0.035, 0.06], fog: [0.036, 0.042, 0.072], zen: [0.007, 0.013, 0.04], hor: [0.075, 0.066, 0.095] }; // 밤 지평선은 도시 불빛으로 불그스름하다
     const L = {};
     for (const k of Object.keys(day)) L[k] = mix3(mix3(day[k], gold[k], golden), dark[k], night);
+    // 구름이 두꺼우면 해가 약해지고 온 하늘이 고르게 잿빛이 된다
+    if (speed) R.wx.update(dt);
+    const cloud = R.wx.cloud, dull = smooth((cloud - 0.45) / 0.5), grey = (c, k) => { const l = c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15; return mix3(c, [l * k, l * k * 1.02, l * k * 1.06], dull * 0.8); };
+    L.sun = L.sun.map((v) => v * (1 - 0.72 * dull)); L.sky = grey(L.sky, 1.12); L.gnd = grey(L.gnd, 1.1); L.fog = grey(L.fog, 0.85); L.zen = grey(L.zen, 1.25); L.hor = grey(L.hor, 0.85); L.cloud = cloud;
+    const q = tod > DAY_PART ? (tod - DAY_PART) / (1 - DAY_PART) : 0, me = (4 + 5.5 * Math.sin(Math.PI * q)) * DEG, ma = (200 + q * 110) * DEG; // 달: 해 진 쪽 맞은편에서 떠올라 낮게 지나간다
+    L.moon = [Math.cos(ma) * Math.cos(me), Math.sin(me), Math.sin(ma) * Math.cos(me)];
     L.dir = dir; L.night = night; L.golden = golden;
-    L.shadow = night > 0.5 ? 0.55 : clamp(sun / 0.1, 0, 1);
-    L.lit = 0.2 + 0.4 * (1 - smooth((tod - 0.86) / 0.1)); // 깊은 밤으로 갈수록 켜진 창이 줄어든다
+    L.shadow = (night > 0.5 ? 0.55 * smooth((night - 0.5) * 3) : clamp(sun / 0.06, 0, 1)) * (1 - 0.6 * dull);
+    L.lit = 0.16 + 0.42 * (1 - smooth((tod - 0.86) / 0.1)); // 깊은 밤으로 갈수록 켜진 창이 줄어든다
+    // 천둥번개: 세찬 비일 때 가끔 온 하늘이 번쩍인다
+    if (R.wx.rain > 0.7 && speed && (this.bolt = (this.bolt ?? 6) - dt) < 0) { this.bolt = 6 + Math.random() * 14; this.flash = 1; this.app.thunder?.(); }
+    if (this.flash > 0) { const f = this.flash * (Math.sin(this.time * 60) > -0.2 ? 1 : 0.4); this.flash -= dt * 2.6; for (const k of ['sky', 'hor', 'zen', 'fog']) L[k] = L[k].map((v, j) => v + f * [0.7, 0.75, 0.95][j] * (k === 'sky' ? 1.4 : 0.6)); }
     this.L = L;
   }
 
@@ -667,6 +719,7 @@ export class View3D {
     if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); }
     this.buildQueued(this.queue.length > 40 ? 14 : 5);
     const L = this.L, nBeam = this.fillCars();
+    R.trains.update(R.game, dt, speed, this.lite ? 4 : 10); R.movers.detail = R.q.detail; R.movers.update(R.game, dt, speed); this.mov.fill(R, L.night, () => 0);
     this.fx.step(dt, speed); this.fx.collect();
 
     // 1) 그림자 지도: 해 쪽에서 본 깊이 (보는 곳 둘레만)
@@ -686,7 +739,7 @@ export class View3D {
       }
       gl.useProgram(this.pInstD.p); gl.uniformMatrix4fv(this.pInstD.u('uVP'), false, this.svp); gl.uniform1f(this.pInstD.u('uTime'), this.time); gl.uniform1f(this.pInstD.u('uDepth'), 1);
       this.land.draw((q) => q.x1 > tx - rad - 2 && q.x0 < tx + rad + 2 && q.y1 > tz - rad - 2 && q.y0 < tz + rad + 2);
-      this.cars.draw();
+      this.cars.draw(); this.mov.draw();
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
@@ -697,13 +750,13 @@ export class View3D {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sTex);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.mapTex);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.softTex);
-    const fogDen = (0.0016 + 0.0007 * L.golden) * (1 + 60 / (c.dist + 40));
+    const wx = R.wx, fogDen = (0.0016 + 0.0007 * L.golden) * (1 + 60 / (c.dist + 40)) * (1 + (wx.fog * 7 + wx.rain * 1.4 + wx.snow * 2.2) * (40 / (c.dist + 25)));
     const common = (P) => {
       gl.useProgram(P.p);
       gl.uniformMatrix4fv(P.u('uVP'), false, this.vp);
       gl.uniform3fv(P.u('uSun'), L.dir); gl.uniform3fv(P.u('uSunCol'), L.sun); gl.uniform3fv(P.u('uAmbSky'), L.sky); gl.uniform3fv(P.u('uAmbGnd'), L.gnd);
       gl.uniform3fv(P.u('uFogCol'), L.fog); gl.uniform3fv(P.u('uCam'), this.eye); gl.uniform3fv(P.u('uSkyRef'), mix3(L.hor, L.zen, 0.35));
-      gl.uniform1f(P.u('uFogDen'), fogDen); gl.uniform1f(P.u('uNight'), L.night); gl.uniform1f(P.u('uTime'), this.time);
+      gl.uniform3fv(P.u('uZen'), L.zen); gl.uniform3fv(P.u('uHor'), L.hor); gl.uniform1f(P.u('uCloud'), L.cloud); gl.uniform1f(P.u('uWet'), R.wx.wet); gl.uniform1f(P.u('uCover'), R.wx.cover); gl.uniform1f(P.u('uFogDen'), fogDen); gl.uniform1f(P.u('uNight'), L.night); gl.uniform1f(P.u('uTime'), this.time);
       gl.uniform1f(P.u('uShadowOn'), sOn ? L.shadow : 0); gl.uniform1f(P.u('uLit'), L.lit); gl.uniform1f(P.u('uSTex'), 1 / this.sRes);
       if (sOn) gl.uniformMatrix4fv(P.u('uSVP'), false, this.svp);
       gl.uniform1i(P.u('uShadow'), 0); this.fx.lightUniforms(P);
@@ -711,7 +764,7 @@ export class View3D {
     // 하늘
     common(this.pSky); gl.depthMask(false);
     gl.uniform3fv(this.pSky.u('uFwd'), this.fwd); gl.uniform3fv(this.pSky.u('uRight'), this.right); gl.uniform3fv(this.pSky.u('uUp'), this.up);
-    gl.uniform2fv(this.pSky.u('uTan'), this.tan); gl.uniform3fv(this.pSky.u('uZen'), L.zen); gl.uniform3fv(this.pSky.u('uHor'), L.hor);
+    gl.uniform2fv(this.pSky.u('uTan'), this.tan); gl.uniform3fv(this.pSky.u('uMoon'), L.moon);
     gl.bindVertexArray(this.vaoSky); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
     // 땅
     common(this.pGround);
@@ -726,17 +779,18 @@ export class View3D {
       if (!ch.vao || !this.visible(ch)) continue;
       gl.bindVertexArray(ch.vao); gl.drawElements(gl.TRIANGLES, ch.ni, gl.UNSIGNED_INT, 0); drawn++;
     }
+    if (this.land.hill) { gl.bindVertexArray(this.land.hill.vao); gl.drawElements(gl.TRIANGLES, this.land.hill.ni, gl.UNSIGNED_INT, 0); } // 맵 밖 산
     this.drawn = drawn;
     common(this.pInst); gl.uniform1f(this.pInst.u('uDepth'), 0);
     this.land.draw((q) => this.visible(q));
-    this.cars.draw();
+    this.cars.draw(); this.mov.draw();
     if (nBeam) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
       gl.useProgram(this.pBeam.p); gl.uniformMatrix4fv(this.pBeam.u('uVP'), false, this.vp); gl.uniform1f(this.pBeam.u('uNight'), L.night);
       gl.bindVertexArray(this.vaoBeam); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nBeam);
       gl.disable(gl.BLEND); gl.depthMask(true);
     }
-    this.fx.drawSolids(common); this.fx.draw(common); // 미사일·전투기 → 연기·불·폭발
+    this.fx.drawSolids(common); this.fx.draw(common); this.rain.draw(this, R.wx); // 미사일·전투기 → 연기·불·폭발
     gl.bindVertexArray(null);
   }
 

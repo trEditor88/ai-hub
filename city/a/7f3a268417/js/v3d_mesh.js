@@ -8,7 +8,7 @@ import { ZS, RS } from './cap3d.js';
 export const VB = 28;   // 꼭짓점 하나의 바이트 수
 export const CHUNK = 16; // 청크 한 변(타일)
 // 재질 번호 (셰이더 mesh 와 맞춘다)
-export const MAT = { SOLID: 0, WINS: 1, LAMP: 2, LEAF: 3, SPIN: 4, PAINT: 5, GLASS: 6, BULB: 7 };
+export const MAT = { SOLID: 0, WINS: 1, LAMP: 2, LEAF: 3, SPIN: 4, PAINT: 5, GLASS: 6, BULB: 7, HILL: 8 };
 
 // 꼭짓점: 위치 f32×3 | 법선 i8×3 + 재질 i8 | 색 u8×3 + 음영(ao) u8 | u16×4 (u, v, 씨앗, 창 비율)
 export class Mesh {

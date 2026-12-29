@@ -84,7 +84,7 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
   }
   w.version++; w.structVersion++;
   if (near.length) {
-    const full = overload(game, x, y, out.hurt, out.burned + out.killed);
+    const full = overload(game, x, y, out.hurt, out.burned + out.killed, T.nuke);
     game.notify(`${T.nuke ? '☢️ 핵폭발! 35×35칸 피해 —' : `💥 ${T.name} 명중!`} 건물 ${out.killed}채 파괴 · ${out.burned}채 화재 · 부상자 ${out.hurt.toLocaleString()}명`, 'bad', at);
     if (full.length) game.notify(`🚨 재난 사태! 가까운 ${full.length > 1 ? '병원과 소방서가' : full[0] === 'health' ? '병원이' : '소방서가'} 포화 상태입니다`, 'bad', at);
   }
@@ -158,8 +158,11 @@ function flood(w, x, y, rnd, T) {
 // ───────── 병원·소방 포화 ─────────
 // state.crisis = { load: { 건물 id: 부하(1 = 정원) }, shock: 행복도 충격 }
 const KINDS = ['health', 'fire'];
+// 한 번 맞았을 때 가까운 시설에 더해지는 부하(1 = 정원). 실제 부상자·화재 수 ÷ 정원이고, 핵은 아무리 적어도 nukeMin 만큼 찬다
+// 예전 규칙(집 한 채만 맞아도 정원 초과)으로 되돌리려면 min 을 1.35 로
+const LOAD = { min: 0, nukeMin: 1.35, max: 3 };
 // 정원을 넘긴 시설의 종류를 돌려준다
-export function overload(game, x, y, hurt, fires) {
+export function overload(game, x, y, hurt, fires, nuke = false) {
   const full = [];
   const c = game.state.crisis || (game.state.crisis = { load: {}, shock: 0 });
   for (const kind of KINDS) {
@@ -169,7 +172,7 @@ export function overload(game, x, y, hurt, fires) {
     if (!near.length) { c.shock += 5; continue; }
     const cap = near.reduce((s, q) => s + q.b.def.radius * (kind === 'health' ? 6 : 0.35), 0), need = kind === 'health' ? hurt : fires;
     if (!(need > 0)) continue;
-    const base = clamp(need / cap, 1.35, 3);
+    const base = clamp(need / cap, nuke ? LOAD.nukeMin : LOAD.min, LOAD.max);
     near.forEach(({ b }, k) => { c.load[b.id] = Math.min(4, (c.load[b.id] || 0) + base * (1 - k * 0.06)); });
     if (near.some(({ b }) => c.load[b.id] > 1)) full.push(kind);
   }

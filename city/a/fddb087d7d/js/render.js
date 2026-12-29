@@ -2186,9 +2186,10 @@ export class Renderer {
     if (b.burning) icon = '🔥';
     else if (b.def && this.game.state.crisis && loadOf(this.game, b) > 1) icon = b.def.cover === 'fire' ? '🚒' : '🚑'; // 재난으로 포화
     else if (b.abandoned) { icon = '🏚️'; bad = false; }
-    else if (b.door < 0 && b.age > 3) icon = '🚧';
+    else if (b.age > 3 && (this.game.strict && b.def && !b.def.apt ? !this.game.works(b) : b.door < 0)) icon = '🚧'; // 새 규칙: 공원처럼 길이 없어도 되는 시설은 뺀다
     else if (!b.powered && b.age > 3) icon = '⚡';
     else if (!b.watered && b.age > 3) icon = '💧';
+    else if (this.game.strict && b.def && this.game.crowd(b) > 1.25) icon = '👥'; // 정원이 넘친 학교·병원·경찰·소방
     if (icon) { const top = iso(b.x + b.w / 2, b.y + b.h / 2, b.def ? 40 : [0, 22, 46, 95][b.level]); icons.push({ x: top[0], y: top[1] - (b.burning ? 30 : 0), icon, bad }); } // 불꽃과 물줄기를 가리지 않게 불 표시는 더 위에
   }
 

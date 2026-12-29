@@ -418,6 +418,7 @@ export class UI {
       el.classList.remove('hidden');
       if (id === 'budget') this.renderBudget();
       if (id === 'settings') this.renderSettings();
+      if (id === 'help') $('ruleNote').textContent = this.game.strict ? '이 도시는 새 규칙으로 돌아가요.' : '이 도시는 규칙이 바뀌기 전에 만들어서 옛 규칙 그대로 돌아가요. 구역은 도로 3칸까지 되고, 정원·길·역 제한이 없어요.';
       if (id === 'nation') this.renderNation();
       if (id === 'milestones') this.renderMilestones();
       el.scrollTop = 0;
@@ -863,6 +864,7 @@ export class UI {
           rows.push(['주민', `${b.pop.toLocaleString()} / ${def.apt.pop[b.level].toLocaleString()}명 (입주 ${Math.round(b.occ * 100)}%)`]);
           if (b.pop > 0) rows.push(['행복도', `${pct(b.happy || 0)}%`]);
           if (b.door < 0) rows.push(['도로 연결', yes(false)]);
+          else if (g.strict) rows.push(['도로 연결', yes(true)]);
           const u = g.aptUpgrade(b);
           rows.push(['다음 레벨', u.max ? '최고 레벨' : `Lv.${b.level + 1} · 주민 ${def.apt.pop[b.level + 1].toLocaleString()}명 · 지가 ${u.needLv}${u.needSvc ? ' + 교육·의료' : ''}`]);
           upg = u;
@@ -871,8 +873,13 @@ export class UI {
         if (def.waterOut) rows.push(['급수량', `${def.waterOut} 톤`]);
         if (def.power) rows.push(['전력', yes(b.powered)]);
         if (def.water) rows.push(['수도', yes(b.watered)]);
+        if (g.strict && !def.apt && !g.works(b)) rows.push(['도로 연결', '<span class="no">✖ 밖으로 이어진 길에 안 닿아 멈춤 (일자리·매출·효과 없음)</span>']);
+        else if (g.strict && (def.powerOut || def.waterOut || def.power || def.water) && !g.linked(b)) rows.push(['연결', '<span class="no">✖ 길이나 건물에 안 닿아 전기·물이 안 통함</span>']);
         if (def.jobs) rows.push(['일자리', b.jobs]);
-        if (def.rail) rows.push(['철도 노선', b.railOk ? '<span class="ok">✔ 운행 중</span>' : b.railComp >= 0 ? '<span class="no">역이 하나뿐 — 다른 역이나 맵 가장자리와 이으세요</span>' : '<span class="no">✖ 선로에 붙여 지으세요</span>']);
+        const seat = g.seats.get(b.id), line = g.lines.get(b.id);
+        if (seat) rows.push(['맡은 주민', `${seat.need.toLocaleString()} / 정원 ${seat.cap.toLocaleString()}명${seat.need > seat.cap ? ` <span class="no">넘침 — 효과 ${Math.round(g.seatFactor(b) * 100)}%</span>` : ''}`]);
+        if (line) rows.push(['통근 효과', line.have >= line.need ? '<span class="ok">100%</span>' : `<span class="no">${Math.round(g.seatFactor(b) * 100)}%</span> — 노선으로 갈 수 있는 일자리 ${line.have.toLocaleString()} / 통근 주민 ${line.need.toLocaleString()}`]);
+        if (def.rail) rows.push(['철도 노선', g.strict && !g.works(b) ? '<span class="no">✖ 길에 안 닿은 역은 노선에 끼지 못해요</span>' : b.railOk ? '<span class="ok">✔ 운행 중</span>' : b.railComp >= 0 ? '<span class="no">역이 하나뿐 — 다른 역이나 맵 가장자리와 이으세요</span>' : '<span class="no">✖ 선로에 붙여 지으세요</span>']);
         if (def.airport) rows.push(['관광', `상업 수요 +${def.airport === 2 ? 14 : 6}`]);
         if (def.serve) {
           for (const k in def.serve) {
@@ -885,7 +892,7 @@ export class UI {
         const bc = N.BASE_CAP[b.type];
         if (bc) rows.push(['무기 수용', Object.entries(bc).map(([k, v]) => `${N.BRANCHES[k].icon} ${v}${N.BRANCHES[k].unit}`).join(' · ')]);
         if (def.nuis) rows.push(['주변 지가', `<span class="no">하락 -${def.nuis}</span>`]);
-        if (def.revenue) rows.push(['월 매출', b.powered && b.watered ? won(def.revenue) : '<span class="no">전력·수도 필요</span>']);
+        if (def.revenue) rows.push(['월 매출', !g.works(b) ? '<span class="no">길에 닿아야 해요</span>' : b.powered && b.watered ? won(def.revenue) : '<span class="no">전력·수도 필요</span>']);
       } else {
         const zs = ZONE_STATS[b.zone];
         title = `${['', '🏠', '🏪', '🏭'][b.zone]} ${zs.name} 건물 Lv.${b.level}${b.w * b.h > 1 ? ` · ${b.w * b.h}칸` : ''}`;
@@ -893,7 +900,8 @@ export class UI {
         if (b.zone === 1) rows.push(['주민', `${b.pop}명${b.occ < 0.97 && b.age > 40 && !b.abandoned ? ` (입주 ${Math.round(b.occ * 100)}%)` : ''}`], ['행복도', `${pct(b.happy || 0)}%`]);
         else rows.push(['일자리', `${b.jobs}개`]);
         rows.push(['전력', yes(b.powered)], ['수도', yes(b.watered)], ['도로 연결', yes(b.door >= 0)]);
-        const next = b.level === 1 ? '지가 35 이상' : b.level === 2 ? (b.zone === 1 ? '지가 55 + 교육·의료' : '지가 50 + 교육') : '최고 레벨';
+        const at = w.lv[i], mark = (nm, v) => ` + ${nm} ${v > 0.1 ? '✔' : '✖'}`, need = b.level === 1 ? 35 : b.zone === 1 ? 55 : 50;
+        const next = b.level > 2 ? '최고 레벨' : `지가 ${need} 이상 (지금 ${pct(at)})${b.level === 2 ? mark('교육', w.cov.edu[i]) + (b.zone === 1 ? mark('의료', w.cov.health[i]) : '') : ''}`;
         rows.push(['레벨업 조건', next]);
       }
       if (b.burning) rows.push(['상태', '<span class="no">🔥 화재 중</span>']);
@@ -917,7 +925,15 @@ export class UI {
       if (w.zone[i]) rows.push(['다시 짓기', left > 0 ? `${left}일쯤 뒤부터 새 건물이 들어서요` : '조건이 맞으면 새 건물이 들어서요']);
     } else {
       title = w.zone[i] ? `${['', '🏠 주거', '🏪 상업', '🏭 산업'][w.zone[i]]} 구역 (빈 땅)` : `🌱 ${TERRAIN_NAME[w.terrain[i]]}${w.tree[i] ? ' (숲)' : ''}`;
-      if (w.zone[i]) rows.push(['도로 접근', yes(w.access[i])]);
+      if (w.zone[i]) {
+        rows.push(['도로 접근', yes(w.access[i])]);
+        if (g.strict) {
+          const front = g._ad && g._ad[i] === 1, dem = g.state.demand[' rci'[w.zone[i]]];
+          rows.push(['새 건물', !w.access[i] ? '<span class="no">밖으로 이어진 길이 가까이 있어야 해요</span>'
+            : !front ? '<span class="dim">길에 안 닿은 뒷땅 — 혼자는 못 짓고, 앞 건물이 자라면 넓혀 써요</span>'
+              : dem <= 0 ? '<span class="no">지금은 이 구역을 찾는 수요가 없어요</span>' : '<span class="ok">곧 들어설 수 있어요</span>']);
+        }
+      }
     }
     if (w.terrain[i] !== TERRAIN.WATER) {
       rows.push(['지가', `${pct(w.lv[i])}`], ['오염', `${pct(w.pol[i])}`]);

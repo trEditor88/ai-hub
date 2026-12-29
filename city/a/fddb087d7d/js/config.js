@@ -14,6 +14,17 @@ export const TERRAIN = { GRASS: 0, WATER: 1, SAND: 2 };
 export const ROAD = { NONE: 0, STREET: 1, AVENUE: 2, HIGHWAY: 3, ALLEY: 4, ARTERIAL: 5, TOLL: 6 };
 export const ZONE = { NONE: 0, R: 1, C: 2, I: 3 };
 export const ZONE_REACH = 3; // 도로에서 구역 지정 가능한 거리
+// ───────── 새 규칙 (2026-12-29) ─────────
+// 새로 시작한 도시에만 켜진다(state.rules = 2). 그 전에 저장한 도시에는 이 값이 없어 옛 규칙 그대로 돈다
+export const RULES = 2, LOT_REACH = 2; // LOT_REACH: 구역은 길에 닿은 칸과 그 바로 뒤 한 칸까지
+// 시설 하나가 돌볼 수 있는 주민 수. 범위 안 주민이 이보다 많으면 그만큼 효과가 준다
+export const SEATS = {
+  kinder: 500, elem: 1000, middle: 1200, school: 1500, library: 800, academy: 500, science: 1800, univ: 6000, kaist: 12000,
+  hcenter: 800, clinic: 1500, nursing: 2500, hospital: 5000, sshosp: 15000,
+  pcenter: 900, police: 2000, hqpolice: 6000, jail: 2000, prison: 6000, court: 2500, supreme: 4000, nis: 6000, army: 4000, armybase: 5000,
+  fire119: 900, fire: 2000, hqfire: 6000,
+};
+export const SEAT_KINDS = { edu: ['🏫', '학교'], health: ['🏥', '병원'], police: ['🚓', '경찰'], fire: ['🚒', '소방서'] };
 
 // cap: 하루 교통량 용량 · speed: 상대 주행 속도(경로 선택 비용 = 1/speed) · hw: 고속도로 계열(맵 가장자리면 외부 연결)
 export const ROAD_TYPES = {

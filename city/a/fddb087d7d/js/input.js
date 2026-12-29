@@ -1,7 +1,7 @@
 // 마우스/키보드/터치/터치패드 입력 → 도구 적용 & 카메라
 // 기기 프로필(app.device)에 따라: PC=휠 확대·우클릭 이동·즉시 적용, 크롬북=두 손가락 스크롤 이동·핀치 확대,
 // 모바일=두 손가락 이동+핀치, 놓기 전에 ✓ 확인(오터치 방지), 진동 피드백
-import { BUILDINGS, ROAD_TYPES, ZONE_COLORS, MILESTONES, RAIL, W } from './config.js';
+import { BUILDINGS, SEATS, ROAD_TYPES, ZONE_COLORS, MILESTONES, RAIL, W } from './config.js';
 import { checkStrike } from './disaster.js';
 import { MUTINY, canAir, canDeploy, deploy, GROUP } from './mutiny.js';
 import { vibrate } from './device.js';
@@ -272,7 +272,7 @@ export class Input {
         return [x, y, tool.zone ? w.canZone(i) : !!(w.zone[i] && !w.bld[i])];
       });
       r.preview = { tiles, reach: true, color: tool.zone ? ZONE_COLORS[tool.zone] + '99' : 'rgba(255,255,255,0.4)' };
-      this.tip(tool.zone ? `${tool.name} · 무료 (도로 ${3}칸 이내)` : '구역 해제', false);
+      this.tip(tool.zone ? `${tool.name} · 무료 (${this.zoneReach()})` : '구역 해제', false);
     } else if (tool.kind === 'bulldoze') {
       const [s, e] = act ? [act.start, act.end] : [hv, hv];
       const rect = w.rectTiles(s[0], s[1], e[0], e[1]);
@@ -285,9 +285,12 @@ export class Input {
       const chk = w.checkBuild(tool.b, x, y);
       // 지었을 때 바라볼 길 쪽으로 미리 돌려 보여 준다
       r.preview = { build: { type: tool.b, x, y, ok: chk.ok, face: this.app.game.faceOf({ type: tool.b, def, x, y, w: def.w, h: def.h, door: -1 }) } };
-      this.tip(chk.ok ? `${def.name} · ${fmt(def.cost)} · 유지비 ${fmt(def.upkeep)}/월` : chk.msg, !chk.ok || def.cost > money);
+      const seat = this.game.strict && SEATS[tool.b] ? ` · 정원 ${SEATS[tool.b].toLocaleString()}명` : '', warn = chk.ok ? this.game.siteWarn(tool.b, x, y) : '';
+      this.tip(chk.ok ? `${def.name} · ${fmt(def.cost)} · 유지비 ${fmt(def.upkeep)}/월${seat}${warn ? ` · ⚠️ ${warn}` : ''}` : chk.msg, !chk.ok || def.cost > money);
     }
   }
+
+  zoneReach() { return this.game.strict ? '도로에 닿은 칸 + 뒤 한 칸' : '도로 3칸 이내'; }
 
   // ───────── 적용 ─────────
   // 확인 대기 중이면 비용 문구를 확인 막대에 띄운다 (모바일은 손가락에 가리는 툴팁 대신)
@@ -354,7 +357,7 @@ export class Input {
     } else if (tool.kind === 'zone') {
       const n = w.paintZone(w.rectTiles(s[0], s[1], e[0], e[1]), tool.zone);
       if (n) { changed = true; this.app.sfx('zone'); }
-      else if (tool.zone) ui.toast('도로에서 3칸 이내의 빈 땅에만 구역을 지정할 수 있습니다', 'info');
+      else if (tool.zone) ui.toast(game.strict ? '도로에 닿은 칸과 그 바로 뒤 한 칸의 빈 땅에만 구역을 지정할 수 있습니다' : '도로에서 3칸 이내의 빈 땅에만 구역을 지정할 수 있습니다', 'info');
     } else if (tool.kind === 'bulldoze') {
       const rect = w.rectTiles(s[0], s[1], e[0], e[1]);
       const { cost, n } = w.bulldozeCost(rect);
@@ -372,6 +375,8 @@ export class Input {
       w.startSite(w.addBuilding(tool.b, x, y, def.apt ? { occ: 0.3 } : {})); // 아파트는 30% 입주로 시작해 차오른다
       st.money -= def.cost; changed = true;
       this.app.sfx('build');
+      const warn = game.siteWarn(tool.b, x, y);
+      if (warn) ui.toast(`🚧 ${def.name}: ${warn}`, 'bad');
     }
     if (changed) { game.recomputeAll(); ui.update(true); vibrate(this.app.device, 14); }
   }

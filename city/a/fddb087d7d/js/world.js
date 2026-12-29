@@ -176,6 +176,8 @@ export class World {
     this.nextId = 1;
     // 계산 값
     this.waterProx = new Float32Array(N);
+    this.lotVersion = 0; // 구역 건물이 서거나 없어진 횟수 (새 규칙: 전기·물이 건물을 타고 흐르므로 이어진 덩어리를 다시 센다)
+    this.reach = ZONE_REACH; // 새 규칙 도시는 sim.js 가 LOT_REACH 로 바꾼다
     this.roadDist = new Uint8Array(N);
     this.access = new Uint8Array(N);
     this.accessSrc = new Int32Array(N).fill(-1);
@@ -452,7 +454,7 @@ export class World {
   }
 
   canZone(i) {
-    return this.terrain[i] !== TERRAIN.WATER && !this.road[i] && !this.rail[i] && !this.bld[i] && this.roadDist[i] <= ZONE_REACH;
+    return this.terrain[i] !== TERRAIN.WATER && !this.road[i] && !this.rail[i] && !this.bld[i] && this.roadDist[i] <= this.reach;
   }
 
   paintZone(tiles, zone) {
@@ -502,7 +504,7 @@ export class World {
     this.buildings.push(b);
     this.touch(b);
     this.version++;
-    if (def) this.structVersion++;
+    if (def) this.structVersion++; else this.lotVersion++;
     return b;
   }
 
@@ -533,7 +535,7 @@ export class World {
     if (k >= 0) this.buildings.splice(k, 1);
     this.touch(b);
     this.version++;
-    if (BUILDINGS[b.type]) this.structVersion++;
+    if (BUILDINGS[b.type]) this.structVersion++; else this.lotVersion++;
   }
 
   dust(x, y, w, h, kind) { if (this.fell.length < 40) this.fell.push([x, y, w, h, kind]); }

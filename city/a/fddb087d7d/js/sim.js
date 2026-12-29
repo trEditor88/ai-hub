@@ -1,6 +1,6 @@
 // 도시 시뮬레이션: 네트워크, 유틸리티, 커버리지, 오염, 지가, 교통, 수요, 성장, 경제, 이벤트
 import { NAME } from './brand.js';
-import { W, H, TERRAIN, ROAD, ZONE_REACH, ROAD_TYPES, ZONE_STATS, BUILDINGS, MILESTONES, MILESTONES_V1, START_MONEY, CITY_PROBLEMS, isHW, TOLL, RAIL, APT } from './config.js';
+import { W, H, TERRAIN, ROAD, ZONE_REACH, LOT_REACH, RULES, SEATS, SEAT_KINDS, ROAD_TYPES, ZONE_STATS, BUILDINGS, MILESTONES, MILESTONES_V1, START_MONEY, CITY_PROBLEMS, isHW, TOLL, RAIL, APT } from './config.js';
 import { World, DIRS, REBUILD, HEAL } from './world.js';
 import { crisisFactor, crisisTick } from './disaster.js';
 import { MUTINY, startMutiny, startGrand, rollMutiny } from './mutiny.js';
@@ -46,7 +46,7 @@ export class Game {
     this.world = world;
     this.state = state || {
       money: START_MONEY, day: 0, tax: { r: 9, c: 9, i: 9 }, milestone: 0,
-      demand: { r: 50, c: 15, i: 25 }, cityName: NAME, msv: 2,
+      demand: { r: 50, c: 15, i: 25 }, cityName: NAME, msv: 2, rules: RULES,
     };
     const st = this.state;
     // 예전 저장본(7단계 마일스톤)의 번호를 새 단계표의 같은 인구 단계로 옮긴다
@@ -57,6 +57,11 @@ export class Game {
       st.milestone = k; st.msv = 2;
     }
     if (st.tollRate == null) st.tollRate = TOLL.def;
+    // 새 규칙: 길에 닿아야 돌아가고, 전기·물은 길과 건물로만 흐르고, 역은 이어진 동네에만, 학교·병원·경찰·소방에는 정원이 있다
+    this.strict = st.rules >= 2;
+    world.reach = this.strict ? LOT_REACH : ZONE_REACH;
+    this.seats = new Map(); // 시설 id → { need, cap } (돌보는 주민 / 정원)
+    this.lines = new Map(); // 기차역 id → { need, have } (둘레 통근 주민 / 노선으로 갈 수 있는 일자리)
     const old = !!state && !(st.mood && st.mood.ease >= 0); if (!st.mood || !(st.mood.ease >= 0)) st.mood = { ease: old ? 0 : 1 };
     this.gone = 0; this.why = [];
     this.stats = {};
@@ -83,6 +88,32 @@ export class Game {
     const w = this.world;
     if (this._facVer !== w.structVersion || !this._fac) { this._facVer = w.structVersion; this._fac = w.buildings.filter((b) => b.def); }
     return this._fac;
+  }
+
+  // 길에 닿아 돌아가는 시설인가 (새 규칙). 일하는 사람이 없는 공원, 전기·물만 보내는 시설은 길이 없어도 된다
+  works(b) { return !this.strict || b.door >= 0 || !b.def || !b.def.jobs || ((b.def.powerOut || b.def.waterOut) && !b.def.serve); }
+  // 둘레에 길이나 다른 건물이 있나: 전기·물이 드나들 수 있는 자리
+  linked(b) {
+    const w = this.world;
+    for (let y = b.y - 1; y <= b.y + b.h; y++) for (let x = b.x - 1; x <= b.x + b.w; x++) {
+      const ix = x >= b.x && x < b.x + b.w, iy = y >= b.y && y < b.y + b.h;
+      if (ix === iy || !w.inb(x, y)) continue; // 안쪽과 대각선 모서리는 뺀다
+      const i = y * W + x;
+      if (w.road[i] || w.bld[i]) return true;
+    }
+    return false;
+  }
+
+  // 지을 자리를 고르는 동안 미리 알려 줄 문제 (새 규칙). 없으면 ''
+  siteWarn(type, x, y) {
+    const def = BUILDINGS[type], w = this.world;
+    if (!this.strict || !def) return '';
+    const b = { def, x, y, w: def.w, h: def.h, door: -1 };
+    for (let k = 0; k < def.w; k++) for (const yy of [y - 1, y + def.h]) if (w.inb(x + k, yy) && w.connected[yy * W + x + k]) b.door = 0;
+    for (let k = 0; k < def.h; k++) for (const xx of [x - 1, x + def.w]) if (w.inb(xx, y + k) && w.connected[(y + k) * W + xx]) b.door = 0;
+    if (!this.works(b)) return '밖으로 이어진 길에 안 닿아 멈춰 있게 돼요';
+    if ((def.powerOut || def.waterOut || def.power || def.water) && !this.linked(b)) return '길이나 건물에 안 닿아 전기·물이 안 통해요';
+    return '';
   }
 
   spot(b) { return { x: b.x + (b.w - 1) / 2, y: b.y + (b.h - 1) / 2 }; }
@@ -147,7 +178,7 @@ export class Game {
     bfs(true, w.roadDist, null);
     const ad = this._ad && this._ad.length === N ? this._ad : (this._ad = new Uint8Array(N));
     bfs(false, ad, w.accessSrc);
-    for (let i = 0; i < N; i++) w.access[i] = ad[i] <= REACH ? 1 : 0;
+    for (let i = 0; i < N; i++) w.access[i] = ad[i] <= w.reach ? 1 : 0;
     for (const b of w.buildings) this.computeDoor(b);
     // 성장 후보 타일 목록
     this.zoneTiles = [];
@@ -168,7 +199,7 @@ export class Game {
       }
       if (ad && ad[i] < bd && w.accessSrc[i] >= 0) { bd = ad[i] + 1; best = w.accessSrc[i]; }
     }
-    b.door = bd <= ZONE_REACH + 1 ? best : -1;
+    b.door = bd <= (this.strict ? 1 : ZONE_REACH + 1) ? best : -1;
     w.restyle(b, 'face', this.faceOf(b));
   }
 
@@ -235,10 +266,10 @@ export class Game {
         const x = b.x + dx, y = b.y + dy;
         if (!w.inb(x, y)) continue;
         const c = comp[w.idx(x, y)];
-        if (c >= 0) { b.railComp = c; stations[c]++; break; }
+        if (c >= 0) { b.railComp = c; if (this.works(b)) stations[c]++; break; }
       }
     }
-    for (const b of w.buildings) b.railOk = b.railComp >= 0 && (stations[b.railComp] >= 2 || edge[b.railComp]);
+    for (const b of w.buildings) b.railOk = b.railComp >= 0 && this.works(b) && (stations[b.railComp] >= 2 || edge[b.railComp]);
     this.railLines = { count: id, edge, stations };
     this.railTiles = tiles.length;
   }
@@ -254,12 +285,14 @@ export class Game {
   computeUtilities() {
     const w = this.world, N = w.N, q = this.qbuf;
     // 연결 요소(도로·건물·구역으로 이어진 덩어리)는 구조가 바뀔 때만 다시 라벨링
-    if (this._compVer !== w.structVersion || !this.comp || this.comp.length !== N) {
-      this._compVer = w.structVersion;
+    const ver = w.structVersion + (this.strict ? w.lotVersion : 0);
+    if (this._compVer !== ver || !this.comp || this.comp.length !== N) {
+      this._compVer = ver;
       const comp = this.comp && this.comp.length === N ? this.comp : new Int32Array(N);
       comp.fill(-1);
       const road = w.road, bld = w.bld, zone = w.zone;
-      const conduit = (i) => road[i] > 0 || bld[i] !== null || zone[i] > 0;
+      const strict = this.strict; // 새 규칙: 빈 구역은 전기·물이 지나가지 못한다
+      const conduit = (i) => road[i] > 0 || bld[i] !== null || (!strict && zone[i] > 0);
       let id = 0;
       for (let s = 0; s < N; s++) {
         if (comp[s] !== -1 || !conduit(s)) continue;
@@ -352,6 +385,13 @@ export class Game {
       if (def && !def.power) b.powered = true;
       if (def && !def.water) b.watered = true;
     }
+    // 빈 구역은 통로가 아니지만, 바로 옆까지 공급이 왔으면 정보 보기에서 '들어오면 받는 자리'로 칠한다
+    if (this.strict) for (const i of this.zoneTiles) {
+      if (at[i]) continue;
+      const x = i % W, near = (g) => (x + 1 < W && comp[i + 1] >= 0 && g[i + 1] > 0) || (x > 0 && comp[i - 1] >= 0 && g[i - 1] > 0) || (i + W < N && comp[i + W] >= 0 && g[i + W] > 0) || (i >= W && comp[i - W] >= 0 && g[i - W] > 0);
+      if (near(w.power)) w.power[i] = 1;
+      if (near(w.water)) w.water[i] = 1;
+    }
     this.util = { powerSupply: p.supply, powerUse: p.use, waterSupply: wt.supply, waterUse: wt.use };
     this.outage = outage;
   }
@@ -395,16 +435,87 @@ export class Game {
     }
   }
 
+  // ───────── 정원과 노선 (새 규칙) ─────────
+  // 칸마다 사는 주민·일자리 수. 여러 칸 건물은 칸 수로 나눈다
+  people() {
+    const w = this.world, P = this._pp && this._pp.pop.length === w.N ? this._pp : (this._pp = { pop: new Float32Array(w.N), jobs: new Float32Array(w.N) });
+    P.pop.fill(0); P.jobs.fill(0);
+    for (const b of w.buildings) {
+      if (!(b.pop > 0) && !(b.jobs > 0)) continue;
+      const n = b.w * b.h;
+      for (let dy = 0; dy < b.h; dy++) for (let dx = 0; dx < b.w; dx++) { const i = (b.y + dy) * W + b.x + dx; P.pop[i] = (b.pop || 0) / n; P.jobs[i] = (b.jobs || 0) / n; }
+    }
+    return P;
+  }
+  around(b, fn) { // 시설 범위 안의 칸마다 fn(칸)
+    const k = kernel(b.def.radius, b.w, b.h);
+    for (let n = 0; n < k.length; n += 3) { const x = b.x + k[n], y = b.y + k[n + 1]; if (x >= 0 && y >= 0 && x < W && y < H) fn(y * W + x); }
+  }
+  // 겹치는 학교 둘은 주민을 정원 비율대로 나눠 맡는다. 5일마다, 또는 가동 중인 시설이 바뀌면 다시 센다
+  computeSeats(act) {
+    let sig = '';
+    for (const b of act) sig += `${b.id}:${b.railComp >= 0 ? b.railComp : ''},`;
+    const pop = this.stats.pop || 0;
+    if (sig === this._seatSig && this.state.day % 5 && Math.abs(pop - this._seatPop) <= pop * 0.1) return;
+    this._seatSig = sig; this._seatPop = pop;
+    const P = this.people(), N = this.world.N, seats = new Map(), lines = new Map();
+    const W0 = this._sw && this._sw.length === N ? this._sw : (this._sw = new Float32Array(N));
+    for (const kind in SEAT_KINDS) {
+      const list = act.filter((b) => b.def.cover === kind && SEATS[b.type]);
+      if (!list.length) continue;
+      W0.fill(0);
+      for (const b of list) { const c = SEATS[b.type]; this.around(b, (i) => { W0[i] += c; }); }
+      for (const b of list) { const c = SEATS[b.type]; let need = 0; this.around(b, (i) => { if (P.pop[i]) need += P.pop[i] * c / W0[i]; }); seats.set(b.id, { need: Math.round(need), cap: c }); }
+    }
+    // 기차역: 같은 노선의 다른 역 둘레(내 둘레와 겹치는 곳은 뺀다) 일자리 수만큼만 통근차가 준다. 맵 밖으로 나가는 노선은 바깥 일자리가 넉넉하다
+    const rail = act.filter((b) => b.def.rail);
+    for (const b of rail) {
+      let need = 0, have = 0;
+      const stamp = ++this.visStamp, vis = this.vis;
+      this.around(b, (i) => { vis[i] = stamp; need += P.pop[i]; });
+      need = Math.round(need * 0.6);
+      if (this.railLines.edge[b.railComp]) have = Infinity;
+      else for (const o of rail) if (o !== b && o.railComp === b.railComp) this.around(o, (i) => { if (vis[i] !== stamp) { vis[i] = stamp; have += P.jobs[i]; } });
+      lines.set(b.id, { need, have: Math.round(have) });
+    }
+    this.seats = seats; this.lines = lines;
+  }
+  // 정원·노선 때문에 남는 효과 0~1 (자잘한 변화로 범위를 날마다 다시 칠하지 않게 5% 단위)
+  seatFactor(b) {
+    const s = this.seats.get(b.id), l = this.lines.get(b.id);
+    const f = s && s.need > s.cap ? s.cap / s.need : l && l.have < l.need ? l.have / l.need : 1;
+    return Math.ceil(f * 20 - 1e-9) / 20;
+  }
+  crowd(b) { const s = this.seats.get(b.id); return s ? s.need / s.cap : 0; }
+  // 정원을 넘긴 시설을 종류별로: { kind, n, need, cap, at(가장 붐비는 곳) }
+  overfull(over = 1.15) {
+    const out = [];
+    if (!this.strict || !this.seats.size) return out;
+    for (const kind in SEAT_KINDS) {
+      let n = 0, top = 0, best = null;
+      for (const b of this.facilities()) {
+        const s = b.def.cover === kind && this.seats.get(b.id);
+        if (s && s.need > s.cap * over) { n++; if (s.need / s.cap > top) { top = s.need / s.cap; best = b; } }
+      }
+      if (n) out.push({ kind, n, top, at: this.spot(best), icon: SEAT_KINDS[kind][0], name: SEAT_KINDS[kind][1] });
+    }
+    return out.sort((a, b) => b.top - a.top);
+  }
+
   // ───────── 서비스 커버리지 ─────────
   computeCoverage() {
-    const w = this.world, act = [];
+    const w = this.world, act = [], open = [];
     let sig = `${w.structVersion}`;
     for (const b of this.facilities()) {
       const def = b.def;
-      if (!def.cover || b.burning) continue;
+      if (!def.cover || b.burning || !this.works(b)) continue;
       if (def.power && !b.powered) continue;
       if (def.rail && !b.railOk) continue; // 노선에 연결되지 않은 역은 대중교통 효과 없음
-      const f = crisisFactor(this, b); // 재난으로 포화된 병원·소방서는 효과가 준다
+      open.push(b);
+    }
+    if (this.strict) this.computeSeats(open);
+    for (const b of open) {
+      const f = crisisFactor(this, b) * (this.strict ? this.seatFactor(b) : 1); // 재난으로 포화된 병원·소방서는 효과가 준다
       act.push([b, f]); sig += f < 1 ? `,${b.id}:${f}` : `,${b.id}`;
     }
     if (sig === this._covSig) return; // 가동 중인 시설이 어제와 같으면 범위도 같다
@@ -673,7 +784,7 @@ export class Game {
     const cap = {};
     for (const b of this.facilities()) {
       const def = b.def;
-      if (!def.serve || b.burning) continue;
+      if (!def.serve || b.burning || !this.works(b)) continue;
       if (def.power && !b.powered) continue;
       for (const k in def.serve) cap[k] = (cap[k] || 0) + def.serve[k];
     }
@@ -783,10 +894,11 @@ export class Game {
           pop += b.pop; payPop += b.pop; counts.r++;
           if (b.pop > 0) happyOf(b);
         }
-        b.jobs = b.powered && !b.burning ? def.jobs : 0;
+        const works = this.works(b);
+        b.jobs = b.powered && !b.burning && works ? def.jobs : 0;
         jobsS += b.jobs;
         // 기업 시설은 전력·수도가 공급될 때만 매출이 발생한다
-        if (def.revenue && b.powered && b.watered && !b.burning) incomeB += def.revenue * (def.rail && !b.railOk ? 0.3 : 1) / 30;
+        if (def.revenue && works && b.powered && b.watered && !b.burning) incomeB += def.revenue * (def.rail && !b.railOk ? 0.3 : 1) / 30;
         continue;
       }
       const st = ZONE_STATS[b.zone], area = b.w * b.h; // 수치는 한 칸 기준
@@ -815,7 +927,7 @@ export class Game {
     }
     roadTiles = this._roadTiles; upkeep += this._roadUp + this._railUp;
     // 정부종합청사: 행정 효율로 시설·도로 유지비 5% 절감
-    if (this.facilities().some((b) => b.type === 'govcomplex' && b.powered)) upkeep *= 0.95;
+    if (this.facilities().some((b) => b.type === 'govcomplex' && b.powered && this.works(b))) upkeep *= 0.95;
     // 국방비 (무기 유지비 · 편대 임무 · 국방 정책 반영)
     const ns = nationStats(this);
     this.nationStats = ns;
@@ -849,7 +961,7 @@ export class Game {
     let C = 15 + (100 * (s.pop * 0.12 - s.jobsC)) / (s.jobsC + 30) - (t.c - 9) * 5;
     // 공항: 관광객이 상업 수요를 늘린다 (지방 공항 +6, 국제공항 +14, 최대 +24)
     let air = 0;
-    for (const b of this.facilities()) { const d = b.def; if (d.airport && b.powered) air += d.airport === 2 ? 14 : 6; }
+    for (const b of this.facilities()) { const d = b.def; if (d.airport && b.powered && this.works(b)) air += d.airport === 2 ? 14 : 6; }
     C += Math.min(24, air);
     let I = 25 + (100 * (s.pop * 0.22 + s.jobsC * 0.4 - s.jobsI)) / (s.jobsI + 40) - (t.i - 9) * 5;
     R = clamp(R, -100, 100); C = clamp(C, -100, 100); I = clamp(I, -100, 100);
@@ -868,7 +980,7 @@ export class Game {
       if (!z) continue;
       const b = w.bld[i];
       if (!b) {
-        if (!w.access[i] || w.terrain[i] === TERRAIN.WATER || dem[z] <= 0) continue;
+        if (!w.access[i] || (this.strict && this._ad[i] !== 1) || w.terrain[i] === TERRAIN.WATER || dem[z] <= 0) continue;
         if (w.ruinAt[i] && w.ruinAt[i].age < REBUILD) continue; // 잔해를 치우는 동안은 새로 들어서지 않는다
         if (Math.random() > (dem[z] / 100) * 0.55) continue;
         const src = w.accessSrc[i];
@@ -898,9 +1010,16 @@ export class Game {
   // 인구·일자리·전력·수도·공해는 칸 수에 비례하므로 합치기 전후가 같다. 바뀌는 것은 모습뿐이다
   mergeLots(b) {
     const w = this.world, bx = b.x >> 2, by = b.y >> 2;
+    // 새 규칙: 길에 안 닿은 뒷땅은 혼자 못 짓고, 앞 건물이 넓혀 쓴다
+    if (this.strict && b.w * b.h < 4 && (b.level > 1 || b.zone === 3) && this.state.demand[' rci'[b.zone]] > 0 && this.joinLot(b, [2, 2], true)) return true;
     let r = hash01(bx, by, b.level + b.zone * 7), want = null;
     for (const q of LOT_WISH[b.zone][b.level]) { if (r < q[2]) { want = q; break; } r -= q[2]; }
     if (!want || want[0] * want[1] <= b.w * b.h) return false;
+    return this.joinLot(b, want, false);
+  }
+  // yard: 뒷땅(길에 안 닿은 빈 같은 구역)을 한 칸 이상 끼워 넓힌다
+  joinLot(b, want, yard) {
+    const w = this.world;
     const fit = (o) => o && !o.def && o.zone === b.zone && o.level === b.level && !o.abandoned && !o.burning && !o.siteT && o.powered && o.watered && o.age >= 25 && o.occ >= 0.95 && !(o.bad > 0);
     const turn = Math.random() < 0.5 ? 0 : 1;
     for (let t = 0; t < 2; t++) {
@@ -908,16 +1027,18 @@ export class Game {
       for (let y0 = b.y + b.h - ch; y0 <= b.y; y0++) for (let x0 = b.x + b.w - cw; x0 <= b.x; x0++) {
         if (x0 < 0 || y0 < 0 || x0 + cw > W || y0 + ch > H) continue;
         const set = new Set();
-        let ok = true;
+        let ok = true, back = 0;
         for (let y = y0; ok && y < y0 + ch; y++) for (let x = x0; x < x0 + cw; x++) {
-          const o = w.bld[y * W + x];
+          const i = y * W + x, o = w.bld[i];
+          if (yard && !o && w.zone[i] === b.zone && this._ad[i] !== 1 && !w.road[i] && !w.rail[i] && !w.ruinAt[i]) { back++; continue; }
           if (!fit(o) || o.x < x0 || o.y < y0 || o.x + o.w > x0 + cw || o.y + o.h > y0 + ch) { ok = false; break; }
           set.add(o);
         }
-        if (!ok || set.size < 2 || !this.fronts(x0, y0, cw, ch)) continue;
+        if (!ok || (yard ? !back : set.size < 2) || !this.fronts(x0, y0, cw, ch)) continue;
         const n = cw * ch;
         let occ = 0, age = 0;
         for (const o of set) { occ += o.occ * o.w * o.h / n; age = Math.max(age, o.age); w.touch(o); w.removeBuilding(o); }
+        if (back) age = 0; // 넓힌 만큼은 새로 들어올 자리라 빈집으로 치지 않는다
         const nb = w.addBuilding(`z${b.zone}`, x0, y0, { zone: b.zone, w: cw, h: ch, level: b.level, occ, age, powered: true, watered: true, happy: b.happy });
         nb.pop = Math.round(ZONE_STATS[b.zone].pop[b.level] * n * occ); nb.jobs = Math.round(ZONE_STATS[b.zone].jobs[b.level] * n * occ);
         w.startSite(nb);
@@ -1037,6 +1158,7 @@ export class Game {
       this.notify(`📅 월간 결산: 수입 ₩${Math.round(s.incomeDay * 30).toLocaleString()} / 지출 ₩${Math.round(s.upkeepMonth).toLocaleString()}`, delta >= 0 ? 'info' : 'bad');
       this.autosave = true;
     }
+    if (st.day % 45 === 20) for (const o of this.overfull()) this.notify(`${o.icon} ${o.name} ${o.n > 1 ? `${o.n}곳이` : '한 곳이'} 정원을 넘겼습니다. 근처에 하나 더 짓거나 더 큰 곳을 지으세요 (넘친 만큼 효과 감소)`, 'bad', o.at);
     if (st.day % 45 === 0 && this.problems) {
       for (const p of this.problems) if (p.sev > 0.25) this.notify(`${p.icon} ${p.name} 문제! ${p.fix}을(를) 지어야 해결됩니다 (행복도·지가 하락 중)`, 'bad');
     }
@@ -1070,8 +1192,20 @@ export class Game {
     if (u.waterUse > u.waterSupply) return '💧 수도가 부족합니다! 급수 시설을 추가하세요.';
     const worst = (this.problems || []).filter((p) => p.sev > 0.15).sort((a, b) => b.sev - a.sev)[0];
     if (worst) return `${worst.icon} ${worst.name} 문제 발생! ${worst.fix}을(를) 지어야 합니다.`;
+    if (this.strict) {
+      const shut = this.facilities().filter((b) => !b.burning && !this.works(b));
+      if (shut.length) return `🚧 ${shut[0].def.name}${shut.length > 1 ? ` 등 ${shut.length}곳` : ''}이(가) 밖으로 이어진 길에 안 닿아 멈춰 있습니다. 바로 옆까지 도로를 이어 주세요.`;
+      const o = this.overfull()[0];
+      if (o) return `${o.icon} ${o.name} 정원이 넘쳤습니다 (맡은 주민이 정원의 ${Math.round(o.top * 100)}%). 근처에 하나 더 지으세요.`;
+    }
     if (s.pop > 100 && s.happiness < LEAVE) return `😟 행복도가 낮아 주민이 조금씩 떠납니다.${this.why.length ? ` 까닭: ${this.why.join(', ')}` : ''}`;
     if (s.pop > 30 && s.counts.c + s.counts.i === 0) return '🏗️ 주민들이 일자리를 원합니다. 상업·산업 구역을 지정하세요.';
+    if (this.strict) { // 찾는 사람은 많은데 지을 자리가 없을 때: 왜 안 크는지 알려 준다
+      const d = this.state.demand, front = [0, 0, 0, 0], back = [0, 0, 0, 0];
+      for (const i of this.zoneTiles) if (!w.bld[i]) (this._ad[i] === 1 ? front : back)[w.zone[i]]++;
+      const z = [1, 2, 3].filter((k) => d[' rci'[k]] > 40 && !front[k]).sort((a, b) => d[' rci'[b]] - d[' rci'[a]])[0];
+      if (z) { const nm = ZONE_STATS[z].name; return back[z] ? `${['', '🏠', '🏪', '🏗️'][z]} ${nm} 수요는 높은데 남은 ${nm} 구역이 길에 안 닿습니다. 사이로 골목길을 내거나 길가에 구역을 더 지정하세요.` : `${['', '🏠', '🏪', '🏗️'][z]} ${nm} 수요는 높은데 빈 ${nm} 구역이 없습니다. 길가에 더 지정하세요.`; }
+    }
     if (this.state.demand.r > 30 && s.counts.r < 4) return '🏠 주거 수요가 높습니다. 주거 구역을 더 지정하세요.';
     if (this.state.demand.i > 40) return '🏗️ 산업 수요가 높습니다. 주거지에서 떨어진 곳에 산업 구역을 지정하세요.';
     if (this.state.demand.c > 40) return '🏪 상업 수요가 높습니다. 상업 구역을 지정하세요.';

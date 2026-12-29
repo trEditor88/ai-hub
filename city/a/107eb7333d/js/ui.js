@@ -736,7 +736,8 @@ export class UI {
     $('moneyDelta').textContent = `${net >= 0 ? '+' : ''}${num(net)}/월`;
     $('moneyDelta').className = net >= 0 ? 'pos' : 'neg';
     $('pop').textContent = s.pop.toLocaleString();
-    $('happy').textContent = `${Math.round(s.happiness)}%`;
+    $('happy').textContent = `${Math.round(s.happiness)}%`; $('happy').className = s.pop > 100 && s.happiness < 35 ? 'neg' : '';
+    $('happy').parentNode.title = `행복도 · 35%보다 낮으면 주민이 조금씩 떠나요${g.why.length ? ` · 낮추는 까닭: ${g.why.join(', ')}` : ''}`;
     const y = Math.floor(st.day / 360) + 1, m = Math.floor((st.day % 360) / 30) + 1, d = (st.day % 30) + 1;
     $('date').textContent = `${y}년 ${m}월 ${d}일`;
     $('cityName').textContent = st.cityName;
@@ -887,7 +888,7 @@ export class UI {
         const zs = ZONE_STATS[b.zone];
         title = `${['', '🏠', '🏪', '🏭'][b.zone]} ${zs.name} 건물 Lv.${b.level}`;
         if (b.abandoned) rows.push(['상태', '<span class="no">방치됨</span>']);
-        if (b.zone === 1) rows.push(['주민', `${b.pop}명`], ['행복도', `${pct(b.happy || 0)}%`]);
+        if (b.zone === 1) rows.push(['주민', `${b.pop}명${b.occ < 0.97 && b.age > 40 && !b.abandoned ? ` (입주 ${Math.round(b.occ * 100)}%)` : ''}`], ['행복도', `${pct(b.happy || 0)}%`]);
         else rows.push(['일자리', `${b.jobs}개`]);
         rows.push(['전력', yes(b.powered)], ['수도', yes(b.watered)], ['도로 연결', yes(b.door >= 0)]);
         const next = b.level === 1 ? '지가 35 이상' : b.level === 2 ? (b.zone === 1 ? '지가 55 + 교육·의료' : '지가 50 + 교육') : '최고 레벨';

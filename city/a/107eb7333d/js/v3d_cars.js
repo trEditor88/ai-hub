@@ -50,7 +50,7 @@ function carModel(type, paint) {
 export class Cars3D {
   constructor(gl) { this.gl = gl; this.sets = new Map(); this.col = new WeakMap(); }
   begin() { for (const s of this.sets.values()) s.clear(); }
-  put(c, x, y, z, hx, hz, s, tail) {
+  put(c, x, y, z, hx, hz, s, tail, pitch = 0) {
     let q = this.col.get(c);
     if (!q) {
       const list = TYPES[c.type].paint || PAINT, n = c.look % list.length, tint = tinted(c.type), key = tint ? c.type : c.type + n;
@@ -58,7 +58,7 @@ export class Cars3D {
       if (!set) this.sets.set(key, (set = new InstSet(this.gl, carModel(c.type, list[n]), 16)));
       this.col.set(c, (q = { set, col: tint ? hsl3(list[n]) : ONE }));
     }
-    q.set.add(x, y, z, s, hx, hz, q.col, tail);
+    q.set.add(x, y, z, s, hx, hz, q.col, tail, pitch);
   }
   end() { for (const s of this.sets.values()) s.upload(); }
   draw() { for (const s of this.sets.values()) s.draw(); }

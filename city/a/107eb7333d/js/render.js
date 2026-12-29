@@ -7,6 +7,7 @@ import { treeSprite, treeSpots, zoneSprite, buildingSprite, ruinSprite, nightSpr
 import { QUALITY, ULTRA_DEFAULT, textures, fogStrip } from './gfx.js';
 import { FxGL } from './fxgl.js';
 import { MatMap } from './matmap.js';
+import { burnMix, drawScars } from './scars.js';
 import { snowSprite, snowNight } from './snow.js';
 import { Weather } from './weather.js';
 import { Movers } from './movers.js';
@@ -129,7 +130,7 @@ export class Renderer {
   setGame(game) {
     this.game = game;
     this.world = game.world;
-    this.groundSig = new Int32Array(W * H).fill(-1);
+    this.groundSig = new Int32Array(W * H).fill(-1); this.burnSig = new Uint8Array(W * H); this.burnSeen = -1; this.pits = '';
     this.groundVersion = -1;
     this.overlayStamp = 0;
     this.traffic = new Traffic(this);
@@ -424,6 +425,7 @@ export class Renderer {
   groundColor(i) {
     const w = this.world, s = w.shade[i];
     const t = w.terrain[i];
+    if (w.burn[i] && t !== TERRAIN.WATER) { const c = this.terrRGB(i); return `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`; }
     if (t === TERRAIN.WATER) return hsl(208, 55, 38 + s * 9);
     if (t === TERRAIN.SAND) return hsl(45, 42, 70 + s * 6);
     if (this.q.fx) return hsl(88 - s * 18, 24 + s * 8, 31 + s * 9 + (w.tree[i] ? -4 : 0));
@@ -617,13 +619,15 @@ export class Renderer {
     if (w.rail[i]) return [130, 120, 108];
     if (w.terrain[i] === TERRAIN.WATER) return hslRgb(208, 55, 38 + s * 9);
     if (b) return BUILDINGS[b.type] ? [168, 168, 168] : b.zone === 1 ? hslRgb(95, 32, 52) : b.zone === 2 ? hslRgb(210, 8, 64) : hslRgb(35, 10, 54);
+    if (w.burn[i]) return this.terrRGB(i);
     if (w.terrain[i] === TERRAIN.SAND) return hslRgb(45, 42, 70 + s * 6);
     return hslRgb(100 - s * 14, 36 + s * 10, 38 + s * 9 + (w.tree[i] ? -4 : 0));
   }
 
   // 맨땅 색(1px/타일, 프로 이상): 도로·건물을 무시한 지형 색. 물 칸은 모래색으로 둬서
   // 이웃 풀밭과 부드럽게 섞이면 물가가 자연스러운 모래톱이 된다
-  terrRGB(i) {
+  terrRGB(i) { return burnMix(this.bareRGB(i), this.world.burn[i]); }
+  bareRGB(i) {
     const w = this.world, s = w.shade[i], t = w.terrain[i];
     if (t === TERRAIN.WATER || t === TERRAIN.SAND) return hslRgb(45, 40, 68 + s * 6);
     if (this.q.fx) return hslRgb(88 - s * 18, 24 + s * 8, 31 + s * 9 + (w.tree[i] ? -4 : 0)); // 울트라: 실제 풀밭에 가까운 올리브빛
@@ -651,13 +655,14 @@ export class Renderer {
 
   // 맨땅의 얼룩과 결: 풀밭·모래 칸만 모은 경로를 투명 바탕 패턴으로 칠한다(도로·건물·물에는 묻지 않는다).
   // 패턴이 월드 좌표에 고정돼 있어 청크·부분 갱신 사이에 이음매가 없다. scale=월드 1px 당 픽셀 수
-  groundDetail(g, each, scale) {
+  groundDetail(g, each, scale) { this.groundGrain(g, each, scale); drawScars(this, g, each, scale); }
+  groundGrain(g, each, scale) {
     if (!this.q.textures) return;
     const w = this.world, p = this.patterns(), grass = new Path2D(), sand = new Path2D();
     let ng = 0, ns = 0;
     each((i, sx, sy) => {
       const t = w.terrain[i];
-      if (t === TERRAIN.WATER || w.road[i] || w.rail[i] || w.bld[i]) return;
+      if (t === TERRAIN.WATER || w.road[i] || w.rail[i] || w.bld[i] || w.burn[i] % 16 > 5) return;
       const q = t === TERRAIN.SAND ? (ns++, sand) : (ng++, grass);
       q.moveTo(sx, sy); q.lineTo(sx + HW, sy + HH); q.lineTo(sx, sy + TH); q.lineTo(sx - HW, sy + HH); q.closePath();
     });
@@ -679,8 +684,8 @@ export class Renderer {
     const d = this.baseImg.data, td = this.terrImg.data, tiles = [];
     const check = (i, x, y) => {
       const s = this.tileSig(i, x, y);
-      if (s !== this.groundSig[i]) {
-        this.groundSig[i] = s;
+      if (s !== this.groundSig[i] || w.burn[i] !== this.burnSig[i]) {
+        this.groundSig[i] = s; this.burnSig[i] = w.burn[i];
         const [r, g, b] = this.baseRGB(i);
         d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b; d[i * 4 + 3] = 255;
         const [tr, tg, tb] = this.terrRGB(i);
@@ -689,10 +694,22 @@ export class Renderer {
       }
     };
     // 구조가 그대로면 바뀔 수 있는 칸은 새로 서거나 없어진 건물의 칸뿐이다 → 맵 전체를 훑지 않는다
-    if (this.groundStruct === w.structVersion && w.touched.length < 4000) {
+    if (this.groundStruct === w.structVersion && this.burnSeen === w.burnVersion && w.touched.length < 4000) {
       for (const [b] of w.touched) for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) check(y * W + x, x, y);
     } else for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) check(y * W + x, x, y);
     this.groundStruct = w.structVersion;
+    if (this.burnSeen !== w.burnVersion) {
+      this.burnSeen = w.burnVersion;
+      if (!this.tex.burn) { this.tex.burn = document.createElement('canvas'); this.tex.burn.width = W; this.tex.burn.height = H; }
+      const bg = this.tex.burn.getContext('2d'), im = bg.createImageData(W, H); for (let i = 0; i < w.N; i++) im.data[i * 4 + 3] = Math.min(255, (w.burn[i] & 15) * 32);
+      bg.putImageData(im, 0, 0);
+      const pits = w.craters.map((c) => `${c.x},${c.y},${c.r}`).join(); // 구덩이가 생기거나 메워지면 그 둘레를 다시 그린다
+      if (pits !== this.pits) {
+        const now = new Set(pits.split(',').length > 2 ? w.craters.map((c) => `${c.x},${c.y},${c.r}`) : []), all = [...now, ...(this.pitList || [])].filter((k) => !(now.has(k) && (this.pitList || []).includes(k)));
+        for (const k of all) { const [cx, cy, r] = k.split(',').map(Number), e = Math.ceil(r * 2.2); for (let y = Math.max(0, (cy | 0) - e); y <= Math.min(H - 1, cy + e); y++) for (let x = Math.max(0, (cx | 0) - e); x <= Math.min(W - 1, cx + e); x++) tiles.push(y * W + x); }
+        this.pits = pits; this.pitList = [...now];
+      }
+    }
     const changed = tiles.length;
     if (changed) {
       this.tex.base.getContext('2d').putImageData(this.baseImg, 0, 0);
@@ -1497,6 +1514,7 @@ export class Renderer {
     // 오버레이
     if (this.overlay) this.drawTex(g, this.tex.ov, false);
     this.strikes.drawGround(g, v);
+    if (z > 0.35) this.drawBridgeSides(g, v, Lt);
     // 미리보기(지면)
     this.drawPreviewGround(g, v);
 
@@ -1635,6 +1653,24 @@ export class Renderer {
   }
 
   // 야간 조명 (가산 혼합): 가로등 불빛 웅덩이와 등, 전조등·후미등
+  // 물 위 도로: 앞쪽 두 변 아래로 상판 옆면과 교각, 물에 비친 그늘 (물을 다 그린 뒤, 건물보다 먼저)
+  drawBridgeSides(g, v, Lt) {
+    const w = this.world;
+    if (this._spanKey !== w.structVersion || this._spanWorld !== w) { // [x1,y1,x2,y2, 왼쪽 면인가, 교각이 있나]
+      this._spanKey = w.structVersion; this._spanWorld = w; const L = (this._spans = []);
+      for (let i = 0; i < w.N; i++) {
+        if (!w.road[i] || w.terrain[i] !== TERRAIN.WATER) continue; const x = i % W, y = (i / W) | 0, sx = (x - y) * HW, sy = (x + y) * HH, m = this.roadMask(x, y);
+        for (const [k, j, ax] of [[1, x + 1 < W ? i + 1 : -1, sx + HW], [4, y + 1 < H ? i + W : -1, sx - HW]]) if (!(m & k) && j >= 0 && w.terrain[j] === TERRAIN.WATER && !w.bld[j] && !w.rail[j]) L.push([ax, sy + HH, sx, sy + TH, k === 4, ((x + y) & 1) === 0]);
+      }
+    }
+    const see = this._spans.filter((q) => q[2] + HW > v.x0 && q[2] - HW < v.x1 && q[3] + 14 > v.y0 && q[1] < v.y1); if (!see.length) return;
+    const m = Lt.mul, c = (a, b, d, o = 1) => `rgba(${(a * m[0]) / 255 | 0},${(b * m[1]) / 255 | 0},${(d * m[2]) / 255 | 0},${o})`;
+    const run = (style, d0, d1, u0, u1, ok) => { g.fillStyle = style; g.beginPath(); for (const q of see) { if (!ok(q)) continue; const X = (u) => q[0] + (q[2] - q[0]) * u, Y = (u) => q[1] + (q[3] - q[1]) * u; g.moveTo(X(u0), Y(u0) + d0); g.lineTo(X(u1), Y(u1) + d0); g.lineTo(X(u1), Y(u1) + d1); g.lineTo(X(u0), Y(u0) + d1); g.closePath(); } g.fill(); };
+    run('rgba(6,22,40,0.3)', 5, 14, 0, 1, () => true);
+    run(c(222, 232, 238, 0.8), 11.5, 13.5, 0.3, 0.7, (q) => q[5]);
+    run(c(160, 161, 165), 5, 12.5, 0.36, 0.64, (q) => q[5] && q[4]); run(c(120, 122, 128), 5, 12.5, 0.36, 0.64, (q) => q[5] && !q[4]);
+    run(c(188, 190, 194), 0.5, 6, 0, 1, (q) => q[4]); run(c(146, 149, 155), 0.5, 6, 0, 1, (q) => !q[4]);
+  }
   drawLamp(g, T, x, y, n) {
     const [lx, ly] = iso(x + 0.5, y + 0.5), V = this.view;
     if (lx < V.x0 - 40 || lx > V.x1 + 40 || ly < V.y0 - 40 || ly > V.y1 + 60) return; // 화면 밖
@@ -2235,6 +2271,7 @@ export class Renderer {
         else { r = 245; gg = 190; b = 60; }
         if (bl.abandoned) { r = gg = b = 120; }
       } else if (w.ruinAt[i]) { r = 74; gg = 62; b = 54;
+      } else if ((w.burn[i] & 15) > 3 && w.terrain[i] !== TERRAIN.WATER) { r = 92; gg = 84; b = 66;
       } else if (w.terrain[i] === TERRAIN.WATER) { r = 45; gg = 105; b = 170; }
       else if (w.zone[i]) { r = 120; gg = 140; b = 110; }
       else if (w.tree[i]) { r = 45; gg = 100; b = 45; }

@@ -257,7 +257,7 @@ export function chunkSigs(world) {
   for (const r of world.ruins) { // 잔해는 번호가 없으므로 모양과 자리로 구분한다
     const k = ((r.y / CHUNK) | 0) * nx + ((r.x / CHUNK) | 0);
     list[k].push(r);
-    sig[k] = (Math.imul(sig[k] ^ (r.seed * 31 + r.lean * 8 + 5), 16777619) + r.x * 131 + r.y) | 0;
+    sig[k] = (Math.imul(sig[k] ^ (r.seed * 31 + r.lean * 8 + r.hit * 64 + 5), 16777619) + r.x * 131 + r.y) | 0;
   }
   const tr = world.tree;
   for (let y = 0; y < H; y++) { const row = ((y / CHUNK) | 0) * nx; for (let x = 0; x < W; x++) if (tr[y * W + x]) { const k = row + ((x / CHUNK) | 0); sig[k] = (sig[k] + x * 7 + y * 13 + 1) | 0; } }

@@ -8,6 +8,7 @@ import { Input } from './input.js';
 import { UI } from './ui.js';
 import { Auth } from './auth.js';
 import { NAME, TAGLINE } from './brand.js';
+import { installCheats } from './cheats.js';
 import { loadGfx, saveGfx, QUALITY, QUALITY_ORDER, ULTRA_DEFAULT } from './gfx.js';
 import { loadDevice, saveDevice, applyDevice, vibrate } from './device.js';
 import { MISSILES, missileImpact } from './disaster.js';
@@ -488,6 +489,7 @@ window.addEventListener('resize', () => applyDevice(app.device));
 // 아이콘 전용 버튼은 이모지 대신 title을 접근 가능한 이름으로 노출 (스크린리더용)
 document.querySelectorAll('#topbar button[title]').forEach((b) => b.setAttribute('aria-label', b.title));
 app.auth = new Auth(app);
+installCheats(app);
 Cities.migrateLegacy(SAVE_KEY);
 app.renderCityList();
 // 주소에 도시가 지정돼 있으면(?c= 클라우드 · ?l= 이 기기) 로그인 상태를 확인한 뒤 바로 연다

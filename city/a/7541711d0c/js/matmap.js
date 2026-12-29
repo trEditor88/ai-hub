@@ -73,7 +73,7 @@ export class MatMap {
       for (let x = xa; x <= xb; x++) {
         const y = d - x, i = y * W + x, sx = (x - y) * HW, sy = d * HH;
         if (w.tree[i]) { const sp = R.treeOf(x, y); put(sp, true, 1, 1, sx - sp.ox, sy - sp.oy); }
-        const b = w.bld[i];
+        const b = w.bld[i] || w.ruinAt[i];
         if (b && x === b.x + b.w - 1 && y === b.y + b.h - 1) { const sp = R.spriteOf(b); put(sp, false, b.w, b.h, (b.x - b.y) * HW - sp.ox, (b.x + b.y) * HH - sp.oy); }
       }
     }

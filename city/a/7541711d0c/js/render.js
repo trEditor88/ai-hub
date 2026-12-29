@@ -3,7 +3,7 @@
 import { W, H, TW, TH, TERRAIN, ROAD, ROAD_TYPES, ZONE_COLORS, BUILDINGS, isHW } from './config.js';
 import { DIRS } from './world.js';
 import { blades } from './sprites_facility.js';
-import { treeSprite, treeSpots, zoneSprite, buildingSprite, nightSprite, setSpriteQuality, NIGHT_TINT, hsl } from './sprites.js';
+import { treeSprite, treeSpots, zoneSprite, buildingSprite, ruinSprite, nightSprite, setSpriteQuality, NIGHT_TINT, hsl } from './sprites.js';
 import { QUALITY, ULTRA_DEFAULT, textures, fogStrip } from './gfx.js';
 import { FxGL } from './fxgl.js';
 import { MatMap } from './matmap.js';
@@ -12,6 +12,7 @@ import { Weather } from './weather.js';
 import { Movers } from './movers.js';
 import { loadOf } from './disaster.js';
 import { Strikes } from './strikes.js';
+import { Smoke } from './smoke2d.js';
 import { Trains, drawTrack, drawRailDeck, isBridge } from './trains.js';
 import { roadSurface, crossMask, crossings } from './roads_ultra.js';
 import { ObjCache } from './objcache.js';
@@ -50,7 +51,6 @@ function roadCurve(m) {
   return one ? { corner: false, dir: one } : null;
 }
 const hasMotion = (sp) => !!(sp.hub || sp.light || sp.beacon || sp.fountain);
-const fireSize = (b) => Math.min(2, 0.8 + 0.1 * (b.w + b.h)); // 불길 크기: 1×1 = 1, 6×6 이상 = 2
 const smooth = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 // 나무 종류 고르기(울트라): 줄무늬가 보이지 않게 좌표를 섞는다
 const treeHash = (x, y) => (Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 13) & 15;
@@ -80,7 +80,6 @@ export class Renderer {
     this.cam = { x: 0, y: 0, z: 1 };
     this.overlay = null;
     this.cars = [];
-    this.particles = [];
     this.time = 0;
     this.preview = null; // input이 채움
     this.hover = null;
@@ -94,7 +93,8 @@ export class Renderer {
     this.q = QUALITY[this.qName];
     this.dayNightOn = dayNight;
     setSpriteQuality(this.q.spriteScale, this.q.detail);
-    for (const b of this.world.buildings) b._sp = null; // 스프라이트를 새 품질로 다시 고른다
+    for (const b of this.world.buildings) b._sp = null;
+    for (const r of this.world.ruins) r._sp = null; // 스프라이트를 새 품질로 다시 고른다
     if (this.obj) this.obj.release();
     this.freeChunks();   // 격자선·디테일이 품질마다 달라 청크를 다시 그린다
     this.lay = null;
@@ -112,7 +112,7 @@ export class Renderer {
       this.surf = null;
     }
     if (this.cars.length > this.q.cars) this.cars.length = this.q.cars;
-    if (this.particles.length > this.q.particles) this.particles.length = this.q.particles;
+    if (this.smoky.list.length > this.q.particles) this.smoky.list.length = this.q.particles;
     this.pats = null;
     this.resize();
   }
@@ -139,7 +139,7 @@ export class Renderer {
     this.strikes = new Strikes(this);
     this.emergency = new Emergency(this);
     this.canvas.style.transform = '';
-    this.particles = [];
+    this.smoky = new Smoke(); // 연기·먼지·불 (smoke2d.js)
     this._waterVer = -1;
     this._lightVer = -1;
     this.surf = null;
@@ -1056,6 +1056,7 @@ export class Renderer {
     return (b._sp = this.pickSprite(b));
   }
   pickSprite(b) {
+    if (b.ruin) return ruinSprite(b);
     return b.def ? buildingSprite(b.type, false, b.level || 1) : zoneSprite(b.zone, b.level, b.seed % (this.q.detail >= 6 ? 10 : 6), b.abandoned);
   }
 
@@ -1085,7 +1086,7 @@ export class Renderer {
     const [ux, uy] = Lt.dir, k = Lt.k;
     const soft = this.q.shadows >= 2, ao = this.q.shadows >= 3;
     const list = [];
-    for (const b of this.world.buildings) {
+    for (const all of [this.world.buildings, this.world.ruins]) for (const b of all) {
       const sx = (b.x - b.y) * HW, sy = (b.x + b.y) * HH;
       if (sx < v.x0 - 260 || sx > v.x1 + 160 || sy < v.y0 - 160 || sy > v.y1 + 260) continue;
       const q = this.shadowBounds(b, this.spriteOf(b), Lt);
@@ -1334,17 +1335,12 @@ export class Renderer {
   }
 
   // ───────── 파티클 ─────────
-  emit(wx, wy, dark = false, big = 1) {
-    if (this.particles.length > this.q.particles) return;
-    this.particles.push({ x: wx + (Math.random() - 0.5) * 3, y: wy, vx: 4 + Math.random() * 5, vy: -10 - Math.random() * 6,
-      life: 0, max: 2.5 + Math.random() * 1.5, r: (2.5 + Math.random() * 2) * big, dark });
-  }
+  // (smoke2d.js) 큰 도시에서는 화면 근처의 굴뚝만 연기를 낸다
+  emit(wx, wy, dark = false, big = 1) { if (!this.strikes.fx3) this.smoky.puff(wx, wy, dark, big); }
   updateParticles(dt) {
-    for (let k = this.particles.length - 1; k >= 0; k--) {
-      const p = this.particles[k];
-      p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += dt * 3;
-      if (p.life > p.max) this.particles.splice(k, 1);
-    }
+    this.smoky.update(dt, this.q.particles, 1 + this.wx.rain * 0.9);
+    const F = this.world.fell; // 방금 무너지거나 헐린 자리의 먼지
+    if (F.length) { for (const [x, y, w, h, kind] of F.splice(0)) this.smoky.dust(x, y, w, h, kind); }
   }
 
   // ───────── 메인 렌더 ─────────
@@ -1651,7 +1647,7 @@ export class Renderer {
         }
         // 가로등은 깊이 순서 안에서 그려야 앞 건물에 가려진다
         if (lightsOn && w.road[i] && ((x + y) & 1) === 0 && w.terrain[i] !== TERRAIN.WATER) this.drawLamp(g, T, x, y, Lt.lamp);
-        const b = w.bld[i];
+        const b = w.bld[i] || w.ruinAt[i];
         if (b && x === b.x + b.w - 1 && y === b.y + b.h - 1) {
           g.globalAlpha = overlayAlpha;
           this.drawBuilding(g, b, icons, Lt, overlayAlpha);
@@ -1673,24 +1669,7 @@ export class Renderer {
     }
 
     // 3) 파티클 (연기)
-    if (Q.puffs) {
-      const T = textures();
-      for (const p of this.particles) {
-        const r = p.r * 1.6;
-        if (p.x + r < vx0 || p.x - r > vx1 || p.y + r < vy0 || p.y - r > vy1) continue; // 화면 밖
-        const a = Math.max(0, 1 - p.life / p.max) * (p.dark ? 0.6 : 0.5) * (1 - Lt.night * 0.55) * (Q.fx ? 0.7 - Lt.lamp * 0.3 : 1);
-        g.globalAlpha = a;
-        g.drawImage(p.dark ? T.puffDark : T.puff, p.x - r, p.y - r, r * 2, r * 2);
-      }
-      g.globalAlpha = 1;
-    } else {
-      for (const p of this.particles) {
-        if (p.x + p.r < vx0 || p.x - p.r > vx1 || p.y + p.r < vy0 || p.y - p.r > vy1) continue;
-        const a = Math.max(0, 1 - p.life / p.max) * (p.dark ? 0.55 : 0.4);
-        g.fillStyle = p.dark ? `rgba(40,40,40,${a})` : `rgba(225,225,230,${a})`;
-        g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill();
-      }
-    }
+    this.smoky.draw(g, v, Lt);
 
     if (z > 0.4) this.emergency.drawWater(g, v, Lt);
     this.strikes.draw(g, v, Lt);
@@ -2114,7 +2093,13 @@ export class Renderer {
   }
 
   smoke(b, sp, def) {
-    for (const [px, py, pz] of sp.emit) { const [ex, ey] = iso(b.x + px, b.y + py, pz); this.emit(ex, ey, b.type === 'coal' || b.type === 'factory' || !!(def && def.art && def.art.dark)); }
+    if (b.ruin) { // 갓 무너진 자리: 며칠 동안 가는 연기가 오른다
+      if (b.burnt && !b.lean && b.age < 9 && this.smoky.chance(1.6 * (1 - b.age / 9) * b.w * b.h)) { const [x, y] = iso(b.x + b.w * (0.25 + Math.random() * 0.5), b.y + b.h * (0.25 + Math.random() * 0.5), 5); this.emit(x, y, true, 0.9); }
+      return;
+    }
+    if (b.burning) { this.smoky.blaze(b, sp, this.emergency.level(b)); return; }
+    if (!sp.emit || b.abandoned || !(b.powered || !def)) return;
+    for (const [px, py, pz] of sp.emit) { if (!this.smoky.chance(4.6)) continue; const [ex, ey] = iso(b.x + px, b.y + py, pz); this.emit(ex, ey, b.type === 'coal' || b.type === 'factory' || !!(def && def.art && def.art.dark)); }
   }
 
   drawBuilding(g, b, icons, Lt, alpha = 1) {
@@ -2123,16 +2108,14 @@ export class Renderer {
     const sp = this.spriteOf(b);
     // 화면 밖 건물은 그리지 않는다 (연기는 화면 안으로 흘러들 수 있어 그대로 낸다). 24 = 풍력 날개·분수가 스프라이트 밖으로 나가는 여유
     if (sx - sp.ox > V.x1 + 24 || sx - sp.ox + sp.cw < V.x0 - 24 || sy - sp.oy > V.y1 + 24 || sy - sp.oy + sp.ch < V.y0 - 24) {
-      if (sp.emit && !b.abandoned && (b.powered || !def) && Math.random() < 0.25) this.smoke(b, sp, def);
-      if (b.burning && Math.random() < 0.6) { const [fx, fy] = iso(b.x + b.w / 2, b.y + b.h / 2, 10); this.emit(fx, fy - 12, true, 1.6); }
+      this.smoke(b, sp, def);
       return;
     }
     this.drawSprite(g, sp, Lt.night > 0.004 ? this.litLevel(b, Lt) : 0, sx - sp.ox, sy - sp.oy, Lt, alpha);
     // 애니메이션 요소
-    if (sp.emit && !b.abandoned && (b.powered || !def) && Math.random() < 0.25) this.smoke(b, sp, def);
+    this.smoke(b, sp, def);
     if (hasMotion(sp) || b.burning) this.drawMotion(g, b, sp, alpha);
-    if (b.burning && Math.random() < 0.6) { const [fx, fy] = iso(b.x + b.w / 2, b.y + b.h / 2, 10); this.emit(fx, fy - 12, true, 1.6); }
-    if (icons) this.problemIcon(b, icons);
+    if (icons && !b.ruin) this.problemIcon(b, icons);
   }
 
   treeOf(x, y) { return treeSprite(this.q.detail >= 6 ? treeHash(x, y) : (x * 31 + y * 17) % 8); }
@@ -2161,9 +2144,9 @@ export class Renderer {
     for (let k = 0; k < O.n; k++) {
       const b = O.ref[k];
       if (O.kind[k] !== 1) continue;
-      const sp = O.sp[k], def = b.def, em = sp.emit && sp.emit.length && !b.abandoned && (b.powered || !def);
-      if (em && Math.random() < 0.25) this.smoke(b, sp, def);
-      if (b.burning && Math.random() < 0.6) { const [fx, fy] = iso(b.x + b.w / 2, b.y + b.h / 2, 10); this.emit(fx, fy - 12, true, 1.6); }
+      const sp = O.sp[k];
+      this.smoke(b, sp, b.def);
+      if (b.ruin) continue;
       const x0 = O.bx[k], y0 = O.by[k];
       if (x0 > v.x1 + 24 || x0 + O.bw[k] < v.x0 - 24 || y0 > v.y1 + 24 || y0 + O.bh[k] < v.y0 - 24) continue;
       const tx = b.x + b.w - 1, ty = b.y + b.h - 1;
@@ -2175,7 +2158,7 @@ export class Renderer {
         if (sp.fountain) reach(sp.fountain, 28);
         if (sp.light && b.powered) reach(sp.light, 6);
         if (sp.beacon && b.powered) reach(sp.beacon, 6);
-        if (b.burning) reach([b.w / 2, b.h / 2, 10], 28 * fireSize(b));
+        if (b.burning) { const z = Smoke.top(sp), e = 34 + 12 * (b.w + b.h); reach([b.w / 2, b.h / 2, 0], e); reach([b.w / 2, b.h / 2, z], e); }
         if (X1 > X0) O.add(tx, ty, X0, Y0, X1, Y1, motion, b);
       }
       this.problemIcon(b, icons);
@@ -2244,23 +2227,7 @@ export class Renderer {
         }
       }
     }
-    if (b.burning) {
-      const [fx, fy] = L(b.w / 2, b.h / 2, 10);
-      // 소방차가 물을 뿌리면 불길이 낮아진다
-      const lv = this.emergency.level(b), wd = 0.45 + 0.55 * lv;
-      // 겉불(주황)과 속불(노랑)을 물방울 모양으로 겹친다. 큰 건물일수록 불길도 크다
-      const S = fireSize(b);
-      const tongue = (x, w, h, lean) => { g.moveTo(x - w, fy); g.quadraticCurveTo(x - w * 1.1, fy - h * 0.45, x + lean, fy - h); g.quadraticCurveTo(x + w * 1.1, fy - h * 0.4, x + w, fy); g.quadraticCurveTo(x, fy + w * 0.7, x - w, fy); };
-      for (const [n, sp0, w0, h0, c] of [[6, 5.2, 5.4, 19, 'rgba(232,66,16,0.88)'], [5, 4.6, 4.2, 14, 'rgba(255,146,26,0.92)'], [3, 5, 2.8, 8.5, 'rgba(255,232,130,0.95)']]) {
-        g.fillStyle = c; g.beginPath();
-        for (let k = 0; k < n; k++) {
-          const u = k - (n - 1) / 2, x = fx + (u * sp0 + Math.sin(t * 7 + k * 1.7 + n) * 1.4) * wd * S;
-          const h = h0 * (1 - Math.abs(u) / n * 0.9) * (0.85 + 0.25 * Math.sin(t * 12 + k * 2.3 + n)) * (0.25 + 0.75 * lv) * S;
-          tongue(x, w0 * wd * S, h, Math.sin(t * 9 + k * 2.1) * 2.6 * S);
-        }
-        g.fill();
-      }
-    }
+    if (b.burning) this.smoky.flames(g, b, sp, this.emergency.level(b), alpha, this.light.night); // 소방차가 물을 뿌리면 불길이 낮아진다
   }
 
   // 문제 아이콘
@@ -2272,7 +2239,7 @@ export class Renderer {
     else if (b.door < 0 && b.age > 3) icon = '🚧';
     else if (!b.powered && b.age > 3) icon = '⚡';
     else if (!b.watered && b.age > 3) icon = '💧';
-    if (icon) { const top = iso(b.x + b.w / 2, b.y + b.h / 2, b.def ? 40 : [0, 22, 46, 95][b.level]); icons.push({ x: top[0], y: top[1] - (b.burning ? 26 * fireSize(b) : 0), icon, bad }); } // 불꽃과 물줄기를 가리지 않게 불 표시는 더 위에
+    if (icon) { const top = iso(b.x + b.w / 2, b.y + b.h / 2, b.def ? 40 : [0, 22, 46, 95][b.level]); icons.push({ x: top[0], y: top[1] - (b.burning ? 30 : 0), icon, bad }); } // 불꽃과 물줄기를 가리지 않게 불 표시는 더 위에
   }
 
   // ───────── 미리보기 ─────────
@@ -2359,6 +2326,7 @@ export class Renderer {
         else if (bl.zone === 2) { r = 70; gg = 150; b = 255; }
         else { r = 245; gg = 190; b = 60; }
         if (bl.abandoned) { r = gg = b = 120; }
+      } else if (w.ruinAt[i]) { r = 74; gg = 62; b = 54;
       } else if (w.terrain[i] === TERRAIN.WATER) { r = 45; gg = 105; b = 170; }
       else if (w.zone[i]) { r = 120; gg = 140; b = 110; }
       else if (w.tree[i]) { r = 45; gg = 100; b = 45; }

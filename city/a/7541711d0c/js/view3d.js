@@ -1,12 +1,15 @@
 // 3D 보기 — 같은 도시를 진짜 3D 로 돌려 본다 (WebGL2, 외부 라이브러리 없음).
 //  · 건물·나무: 2D 그림 코드가 가진 3D 좌표를 그대로 받아 적어 만든 모델 (cap3d.js → v3d_mesh.js)
 //  · 땅·도로·선로·물: 칸 정보를 담은 작은 텍스처 한 장을 셰이더가 읽어 그 자리에서 그린다 → 아무리 확대해도 선명하다
-//  · 해 방향에 따른 그림자(섀도 맵), 낮·노을·밤, 밤의 창문 불빛과 가로등, 달리는 차와 전조등, 굴뚝 연기
+//  · 해 방향에 따른 그림자(섀도 맵), 낮·노을·밤, 밤의 창문 불빛과 가로등, 달리는 차와 전조등
+//  · 연기·불·폭발·먼지·미사일·소방차 물줄기는 v3d_fx.js
 // 게임 규칙·저장 형식은 건드리지 않는다. 시뮬레이션은 그대로 돌고, 이 파일은 보여 주기만 한다.
 import { W, H, isHW, TERRAIN } from './config.js';
 import { TYPES as CAR, PAINT } from './vehicles.js';
 import { hsl3, ZS } from './cap3d.js';
-import { VB, CHUNK, chunkSigs, buildChunk } from './v3d_mesh.js';
+import { VB, CHUNK, chunkSigs, buildChunk, buildingProto } from './v3d_mesh.js';
+import { FX3D, LIGHT_GLSL } from './v3d_fx.js';
+import { keyOf, isField, releaseKeys } from './keys.js';
 
 const DEG = Math.PI / 180, FOV = 34 * DEG;
 const DAY_CYCLE = 480, DAY_PART = 0.72; // render.js 와 같은 하루 길이·낮 비율
@@ -46,11 +49,11 @@ float shadowAt(vec3 wp, float ndl){
   vec2 e = abs(c.xy - .5) * 2.;
   return mix(s / 9., 1., smoothstep(.88, 1., max(e.x, e.y)));
 }
-vec3 lit(vec3 alb, vec3 n, vec3 wp, float ao, float wrap){
+${LIGHT_GLSL}vec3 lit(vec3 alb, vec3 n, vec3 wp, float ao, float wrap){
   float d = dot(n, uSun), ndl = clamp(d * (1. - wrap) + wrap, 0., 1.);
   float sh = shadowAt(wp + n * .03, max(d, 0.));
   vec3 amb = mix(uAmbGnd, uAmbSky, n.y * .5 + .5) * ao;
-  return alb * (amb + uSunCol * ndl * mix(1., sh, uShadowOn));
+  return alb * (amb + uSunCol * ndl * mix(1., sh, uShadowOn) + glowAt(wp, n));
 }
 vec3 fogged(vec3 c, vec3 wp){ float d = length(wp - uCam); return mix(c, uFogCol, 1. - exp(-pow(d * uFogDen, 1.5))); }
 vec3 tone(vec3 x){ x *= .56; vec3 a = x * (2.51 * x + .03), b = x * (2.43 * x + .59) + .14; return pow(clamp(a / b, 0., 1.), vec3(1. / 2.2)); }
@@ -99,7 +102,7 @@ const GROUND_VS = `#version 300 es
 layout(location=0) in vec2 aP; uniform mat4 uVP; out vec3 vW;
 void main(){ vW = vec3(aP.x, 0., aP.y); gl_Position = uVP * vec4(vW, 1.); }`;
 // 칸 정보(uMap, 1텍셀 = 1칸): r = 지형(2비트) | 대각선 도로 이웃(4비트)<<2, g = 도로 종류, b = 도로 이웃 4비트 | 선로 이웃 4비트<<4,
-//   a = 구역(2비트) | 선로 4 | 건물 8 | 나무 16 | 시설 부지 32
+//   a = 구역(2비트) | 선로 4 | 건물 8 | 나무 16 | 시설 부지 32 | 무너진 자리 64
 // 부드러운 정보(uSoft, 1칸 = 2텍셀, 선형 보간): r = 지형 명암, g = 물(둥근 해안선), b = 건물 둘레 그늘, a = 수심
 const GROUND_FS = COMMON + `
 uniform sampler2D uMap, uSoft; uniform vec2 uSize;
@@ -112,12 +115,12 @@ void main(){
   bool outX = p.x < 0. || p.x >= uSize.x, outY = p.y < 0. || p.y >= uSize.y, outside = outX || outY;
   ivec4 d = tile(ti);
   int terr = d.r & 3, diag = d.r >> 2, road = d.g, rm = d.b & 15, lm = d.b >> 4, zone = d.a & 3;
-  bool rail = (d.a & 4) != 0, bld = (d.a & 8) != 0, wood = (d.a & 16) != 0, lot = (d.a & 32) != 0;
+  bool rail = (d.a & 4) != 0, bld = (d.a & 8) != 0, wood = (d.a & 16) != 0, lot = (d.a & 32) != 0, ruin = (d.a & 64) != 0;
   if (outside) { // 맵 밖: 고속도로와 선로만 바깥으로 이어진다
     bool ax = outX && !outY;
     if (!(ax && (road == 3 || road == 6) && (rm & 3) != 0)) road = 0;
     if (!(ax && rail && (lm & 3) != 0)) rail = false;
-    bld = false; zone = 0; lot = false; rm = 3; lm = 3; diag = 0;
+    bld = false; zone = 0; lot = false; ruin = false; rm = 3; lm = 3; diag = 0;
   }
   vec2 q = fract(p) - .5;
   vec4 soft = texture(uSoft, p / uSize);
@@ -137,6 +140,7 @@ void main(){
     float e = max(abs(q.x), abs(q.y));
     alb = mix(alb, ZC[zone], .30 + .45 * smoothstep(.42, .47, e));
   }
+  if (ruin) alb = mix(alb, mix(vec3(.20, .17, .15), vec3(.40, .36, .31), smoothstep(.3, .75, n2 + (n3 - .5) * .3)), .9); // 그을린 흙과 부스러기
   float ao = 1. - .42 * smoothstep(.05, .75, soft.b) * (bld ? .5 : 1.);
   vec3 n = vec3(0., 1., 0.); float water = 0., spec = 0.;
 
@@ -213,6 +217,7 @@ void main(){
     wl = mix(wl, uSkyRef * 1.15, clamp(fr, 0., 1.) * .8);
     float sp = pow(max(dot(reflect(-uSun, wn), V), 0.), 220.);
     wl += uSunCol * sp * 1.6 * shw;
+    wl += glowAt(vW, vec3(0., 1., 0.)) * .22;
     float foam = smoothstep(.62, .5, wet) * smoothstep(.35, .7, vnoise(p * 7. + uTime * .25) + (.56 - wet) * 3.);
     wl = mix(wl, vec3(.9, .95, 1.) * (uAmbSky + uSunCol * .6), foam * .7);
     c = mix(lit(alb, n, vW, ao, 0.), wl, water);
@@ -282,14 +287,6 @@ const BEAM_FS = `#version 300 es
 precision highp float; uniform float uNight; in vec2 vP; out vec4 o;
 void main(){ float a = (1. - smoothstep(-.9, 1., vP.x)) * (1. - smoothstep(.2, 1., abs(vP.y))) * smoothstep(-1., -.8, vP.x);
   o = vec4(vec3(1., .9, .68) * a * .55 * uNight, 1.); }`;
-const PUFF_VS = `#version 300 es
-layout(location=0) in vec2 aP; layout(location=1) in vec4 iP; layout(location=2) in vec2 iA;
-uniform mat4 uVP; uniform vec3 uRight, uUp; out vec2 vP; out vec2 vA;
-void main(){ vec3 p = iP.xyz + (uRight * aP.x + uUp * aP.y) * iP.w; vP = aP; vA = iA; gl_Position = uVP * vec4(p, 1.); }`;
-const PUFF_FS = `#version 300 es
-precision highp float; uniform vec3 uTint; in vec2 vP; in vec2 vA; out vec4 o;
-void main(){ float r = length(vP), a = (1. - smoothstep(.25, 1., r)) * vA.x;
-  vec3 c = mix(vec3(.82, .83, .85), vec3(.16, .16, .17), vA.y) * uTint; o = vec4(c * a, a); }`;
 
 function program(gl, vs, fs) {
   const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('3D 셰이더: ' + gl.getShaderInfoLog(s)); return s; };
@@ -328,11 +325,11 @@ export class View3D {
     this.canvas.id = 'view3d';
     this.canvas.className = 'hidden';
     document.getElementById('view').after(this.canvas);
-    this.cam = { x: 20, z: 20, yaw: 45 * DEG, pitch: 30 * DEG, dist: 40 };
+    this.cam = { x: 20, y: 0, z: 20, /* y = 보는 점의 높이 */ yaw: 45 * DEG, pitch: 30 * DEG, dist: 40 };
     this.goal = { ...this.cam };
     this.auto = false; this.todLock = null; this.time = 0;
     this.chunks = new Map(); this.queue = []; this.syncT = 9; this.ver = -1;
-    this.puffs = []; this.emitters = [];
+    this.emitters = null; this.topY = 6;
     this.bindInput();
   }
 
@@ -345,8 +342,9 @@ export class View3D {
     const a = R.cam.x / 32, b = R.cam.y / 16, tx = (a + b) / 2, tz = (b - a) / 2;
     const widthTiles = R.cw / R.cam.z / 45.25, asp = Math.max(0.3, R.cw / Math.max(1, R.ch));
     const dist = clamp(widthTiles / (2 * Math.tan(FOV / 2) * asp), 6, 240);
-    this.cam = { x: tx, z: tz, yaw: 45 * DEG, pitch: 30 * DEG, dist };
-    this.goal = { x: tx, z: tz, yaw: 62 * DEG, pitch: 27 * DEG, dist: dist * 0.82 };
+    this.cam = { x: tx, y: 0, z: tz, yaw: 45 * DEG, pitch: 30 * DEG, dist };
+    this.goal = { x: tx, y: 0, z: tz, yaw: 62 * DEG, pitch: 27 * DEG, dist: dist * 0.82 };
+    const S = R.strikes; S.fx3 = this.fx; for (const k of ['parts', 'sparks', 'rings', 'lights', 'tracers', 'vents']) S[k].length = 0; R.smoky.clear(); this.fx.reset(); // 2D 에 떠 있던 연기는 두고 온다
     this.on = true; this.ease = 0.035; this.syncT = 9;
     this.tod0 = R.tod; this.todLock = null; this.auto = false; this.rs = 1; this.noShadow = false; this.fT = 0; // 시간 고정·자동 회전은 들어올 때마다 꺼진 채로 시작
     this.canvas.classList.remove('hidden');
@@ -360,6 +358,7 @@ export class View3D {
     this.canvas.classList.add('hidden');
     document.body.classList.remove('v3d');
     const R = this.app.renderer, c = this.cam;
+    R.strikes.fx3 = null; this.canvas.style.transform = ''; this.keys.clear();
     if (this.todLock !== null) R.tod = this.tod0; // 낮·노을·밤으로 고정해 봤다면 2D 의 시간은 원래대로
     R.cam.z = clamp(R.cw / 45.25 / (2 * c.dist * Math.tan(FOV / 2) * Math.max(0.3, R.cw / Math.max(1, R.ch))), 0.3, 2.6);
     R.centerOn(c.x - 0.5, c.z - 0.5); R.clampCam();
@@ -373,7 +372,9 @@ export class View3D {
       this.pMesh = program(gl, MESH_VS, MESH_FS); this.pDepth = program(gl, MESH_VS, DEPTH_FS);
       this.pGround = program(gl, GROUND_VS, GROUND_FS); this.pSky = program(gl, SKY_VS, SKY_FS);
       this.pCar = program(gl, CAR_VS, CAR_FS); this.pCarD = program(gl, CAR_VS, DEPTH_FS);
-      this.pBeam = program(gl, BEAM_VS, BEAM_FS); this.pPuff = program(gl, PUFF_VS, PUFF_FS);
+      this.pBeam = program(gl, BEAM_VS, BEAM_FS);
+      this.lite = ['low', 'lowest'].includes(this.app.gfx.q) || this.app.device.profile === 'mobile';
+      this.fx = new FX3D(this, gl, program, COMMON);
     } catch (e) { console.error(e); this.gl = null; return false; }
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     // 하늘(화면 전체 삼각형)·땅(넓은 사각형)·빛/연기용 사각형
@@ -396,16 +397,8 @@ export class View3D {
     this.vaoBeam = gl.createVertexArray(); gl.bindVertexArray(this.vaoBeam);
     buf(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1])); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); inst();
-    // 연기
-    this.puffCap = 600; this.puffData = new Float32Array(this.puffCap * 6);
-    this.vaoPuff = gl.createVertexArray(); gl.bindVertexArray(this.vaoPuff);
-    buf(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1])); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.puffBuf = buf(this.puffData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 0); gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16); gl.vertexAttribDivisor(2, 1);
     gl.bindVertexArray(null);
     // 그림자 지도
-    this.lite = ['low', 'lowest'].includes(this.app.gfx.q) || this.app.device.profile === 'mobile';
     this.sRes = this.lite ? 1024 : 2048;
     this.sTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.sTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, this.sRes, this.sRes, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
@@ -433,7 +426,7 @@ export class View3D {
   reset(world) {
     const gl = this.gl;
     for (const c of this.chunks.values()) this.freeChunk(c);
-    this.chunks.clear(); this.queue = []; this.emitters = []; this.puffs = [];
+    this.chunks.clear(); this.queue = []; this.emitters = null; this.fx.reset();
     this.world = world; this.mw = W; this.mh = H; this.ver = -1;
     this.mapData = new Uint8Array(W * H * 4); this.softData = new Uint8Array(W * H * 16);
     for (const [tex, w, h, filter] of [[this.mapTex, W, H, gl.NEAREST], [this.softTex, W * 2, H * 2, gl.LINEAR]]) {
@@ -462,7 +455,7 @@ export class View3D {
       d[o] = w.terrain[i] | (diag << 2);
       d[o + 1] = road;
       d[o + 2] = (road ? R.roadMask(x, y) : 0) | ((w.rail[i] ? R.railMask(x, y) : 0) << 4);
-      d[o + 3] = (b ? (b.zone || 0) & 3 : w.zone[i] & 3) | (w.rail[i] ? 4 : 0) | (b ? 8 : 0) | (w.tree[i] ? 16 : 0) | (b && b.def ? 32 : 0);
+      d[o + 3] = (b ? (b.zone || 0) & 3 : w.zone[i] & 3) | (w.rail[i] ? 4 : 0) | (b ? 8 : 0) | (w.tree[i] ? 16 : 0) | (b && b.def ? 32 : 0) | (w.ruinAt[i] ? 64 : 0);
       wat[i] = w.terrain[i] === TERRAIN.WATER ? 1 : 0;
       occ[i] = b ? 1 : 0;
     }
@@ -521,7 +514,7 @@ export class View3D {
       c.ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, c.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
       gl.bindVertexArray(null);
     }
-    this.emitters = null;
+    this.emitters = null; this.topY = 4; for (const c of this.chunks.values()) if (c.maxY > this.topY) this.topY = c.maxY;
   }
 
   // ───────── 빛 ─────────
@@ -551,32 +544,49 @@ export class View3D {
   // ───────── 카메라 ─────────
   matrices() {
     const c = this.cam, asp = this.cw / Math.max(1, this.ch);
-    const cp = Math.cos(c.pitch), eye = [c.x + Math.sin(c.yaw) * cp * c.dist, Math.sin(c.pitch) * c.dist, c.z + Math.cos(c.yaw) * cp * c.dist];
+    const cp = Math.cos(c.pitch), eye = [c.x + Math.sin(c.yaw) * cp * c.dist, c.y + Math.sin(c.pitch) * c.dist, c.z + Math.cos(c.yaw) * cp * c.dist];
     const near = Math.max(0.25, c.dist * 0.1), far = c.dist * 7 + 320;
     this.eye = eye;
-    this.view = M.look(eye, [c.x, 0, c.z], [0, 1, 0]);
+    this.view = M.look(eye, [c.x, c.y, c.z], [0, 1, 0]);
     this.vp = M.mul(M.persp(FOV, asp, near, far), this.view);
     const v = this.view;
     this.right = [v[0], v[4], v[8]]; this.up = [v[1], v[5], v[9]]; this.fwd = [-v[2], -v[6], -v[10]];
     this.tan = [Math.tan(FOV / 2) * asp, Math.tan(FOV / 2)];
   }
-  // 화면 점 → 땅(y=0) 위의 점
+  // 화면 점 → 보는 높이의 평면 위의 점 (지평선 쪽이면 null)
   groundAt(sx, sy) {
-    const nx = (sx / this.cw) * 2 - 1, ny = 1 - (sy / this.ch) * 2, f = this.fwd, r = this.right, u = this.up, t = this.tan;
-    const d = [f[0] + r[0] * nx * t[0] + u[0] * ny * t[1], f[1] + r[1] * nx * t[0] + u[1] * ny * t[1], f[2] + r[2] * nx * t[0] + u[2] * ny * t[1]];
-    if (d[1] > -0.02) return null;
-    const k = -this.eye[1] / d[1];
+    const d = this.ray(sx, sy), k = (this.cam.y - this.eye[1]) / d[1];
+    if (!(k > 0) || k > this.cam.dist * 9 + 30) return null;
     return [this.eye[0] + d[0] * k, this.eye[2] + d[2] * k];
+  }
+  ray(sx, sy) {
+    const nx = (sx / this.cw) * 2 - 1, ny = 1 - (sy / this.ch) * 2, f = this.fwd, r = this.right, u = this.up, t = this.tan;
+    return [f[0] + r[0] * nx * t[0] + u[0] * ny * t[1], f[1] + r[1] * nx * t[0] + u[1] * ny * t[1], f[2] + r[2] * nx * t[0] + u[2] * ny * t[1]];
+  }
+  // 화면 점이 가리키는 건물(또는 땅)의 자리와 높이
+  pick(sx, sy) {
+    const d = this.ray(sx, sy), e = this.eye, w = this.world, far = this.cam.dist * 9 + 30;
+    for (let k = 0.2; k < far; k += 0.05 + k * 0.002) {
+      const x = e[0] + d[0] * k, y = e[1] + d[1] * k, z = e[2] + d[2] * k;
+      if (y <= 0) return { x, y: 0, z, b: null };
+      if (y > this.topY || !w.inb(Math.floor(x), Math.floor(z))) continue;
+      const i = w.idx(Math.floor(x), Math.floor(z)), b = w.bld[i] || w.ruinAt[i];
+      if (b) for (const q of buildingProto(b).boxes) if (y * ZS <= q[4] && x - b.x >= q[0] && x - b.x <= q[2] && z - b.y >= q[1] && z - b.y <= q[3]) return { x, y, z, b };
+    }
+    return null;
   }
   moveCam(dt) {
     const g = this.goal, c = this.cam;
     if (this.auto) g.yaw += dt * 0.11;
-    g.pitch = clamp(g.pitch, 9 * DEG, 86 * DEG); g.dist = clamp(g.dist, 3.2, 260);
+    g.dist = clamp(g.dist, 3.2, 260); g.y = clamp(g.y, 0, this.topY + 1.5);
+    // 땅을 볼 때는 9도보다 눕지 않고, 높이 올라가면 위를 올려다볼 수도 있다 (눈은 늘 땅 위에)
+    const low = Math.max(-55 * DEG, Math.asin(clamp((0.35 - g.y) / g.dist, -1, 1))), up = Math.min(1, g.y);
+    g.pitch = clamp(g.pitch, 9 * DEG + (Math.min(low, 9 * DEG) - 9 * DEG) * up, 86 * DEG);
     g.x = clamp(g.x, -4, W + 4); g.z = clamp(g.z, -4, H + 4);
     // 들어올 때는 천천히 기울고, 그 뒤로는 손을 빠르게 따라간다
     this.ease = Math.min(1, (this.ease || 1) + dt * 0.5);
     const k = 1 - Math.exp(-dt * 14 * this.ease * this.ease);
-    for (const key of ['x', 'z', 'yaw', 'pitch', 'dist']) c[key] += (g[key] - c[key]) * k;
+    for (const key of ['x', 'y', 'z', 'yaw', 'pitch', 'dist']) c[key] += (g[key] - c[key]) * k;
   }
 
   bindInput() {
@@ -586,16 +596,19 @@ export class View3D {
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
     cv.addEventListener('pointerdown', (e) => {
       cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, pos(e)); this.auto = false; this.ease = 1; this.syncBar && this.syncBar();
-      if (ptr.size === 1) { mode = e.button === 2 || e.button === 1 || e.ctrlKey || e.shiftKey ? 'orbit' : 'pan'; last = pos(e); this.grab = mode === 'pan' ? this.groundAt(...last) : null; }
+      if (ptr.size === 1) { mode = e.button === 2 || e.button === 1 || e.ctrlKey ? 'orbit' : e.shiftKey ? 'lift' : 'pan'; last = pos(e); this.grab = mode === 'pan' ? this.groundAt(...last) : null; }
       else if (ptr.size === 2) { mode = 'pinch'; pinch = null; }
     });
     cv.addEventListener('pointermove', (e) => {
       if (!ptr.has(e.pointerId)) return;
       const p = pos(e); ptr.set(e.pointerId, p);
       const g = this.goal;
-      if (mode === 'pan' && this.grab) { // 잡은 땅이 손가락 밑에 그대로 있도록 옮긴다
-        const now = this.groundAt(...p);
-        if (now) { const dx = this.grab[0] - now[0], dz = this.grab[1] - now[1]; g.x += dx; g.z += dz; this.cam.x += dx; this.cam.z += dz; this.matrices(); }
+      const px = (2 * this.cam.dist * this.tan[1]) / this.ch; // 보는 점에서 화면 1픽셀의 길이
+      if (mode === 'lift') { g.y += (p[1] - last[1]) * px; last = p; }
+      else if (mode === 'pan') { // 잡은 땅이 손가락 밑에 그대로 있도록 옮긴다. 하늘을 잡았거나 지평선으로 끌면 화면 이동량만큼
+        const now = this.grab && this.groundAt(...p), was = last; last = p;
+        if (!now) { const mx = (p[0] - was[0]) * px, my = (p[1] - was[1]) * px, s = Math.sin(g.yaw), c = Math.cos(g.yaw); g.x -= c * mx + s * my; g.z += s * mx - c * my; this.grab = null; }
+        else { const dx = this.grab[0] - now[0], dz = this.grab[1] - now[1]; g.x += dx; g.z += dz; this.cam.x += dx; this.cam.z += dz; this.matrices(); }
       } else if (mode === 'orbit') { g.yaw -= (p[0] - last[0]) * 0.0055; g.pitch += (p[1] - last[1]) * 0.004; last = p; }
       else if (mode === 'pinch' && ptr.size === 2) { // 두 손가락: 벌리면 확대, 비틀면 회전, 같이 위아래로 밀면 기울기
         const [a, b] = [...ptr.values()], d = Math.hypot(b[0] - a[0], b[1] - a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), my = (a[1] + b[1]) / 2;
@@ -612,18 +625,19 @@ export class View3D {
       if (at) { g.x += (at[0] - g.x) * k; g.z += (at[1] - g.z) * k; } // 커서가 가리키는 곳을 향해 확대
       g.dist = nd;
     }, { passive: false });
-    cv.addEventListener('dblclick', (e) => { const at = this.groundAt(...pos(e)); if (at) { this.goal.x = at[0]; this.goal.z = at[1]; this.goal.dist *= 0.6; } });
+    // 두 번 누르기: 누른 자리를 가운데로. 건물이면 누른 높이까지 맞춘다 (고층 건물 꼭대기를 누르면 꼭대기로)
+    cv.addEventListener('dblclick', (e) => { const h = this.pick(...pos(e)), g = this.goal; if (!h) return; g.x = h.b ? h.b.x + h.b.w / 2 : h.x; g.z = h.b ? h.b.y + h.b.h / 2 : h.z; g.y = h.b && h.y > 1.2 ? h.y : 0; g.dist = Math.max(h.b ? 5 + Math.max(h.b.w, h.b.h) : 3.2, g.dist * 0.6); });
     this.keys = new Set();
     window.addEventListener('keydown', (e) => {
-      if (!this.on || e.target.matches('input,textarea,select')) return;
-      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (!this.on || isField(e.target)) return;
+      const k = keyOf(e);
       if (k === 'Escape' || (k === 'v' && !e.ctrlKey && !e.metaKey)) { if (!e.repeat) this.app.toggle3d(false); e.stopImmediatePropagation(); return; }
       if (k === ' ') return; // 일시정지는 그대로
-      if ('wasdqerf+-='.includes(k) || k.startsWith('Arrow')) this.keys.add(k);
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && ('wasdqerftg+-='.includes(k) || k.startsWith('Arrow') || k.startsWith('Page'))) { this.keys.add(k); if (k.length > 1) e.preventDefault(); }
       e.stopImmediatePropagation(); // 3D 를 보는 동안 건설 단축키가 눌리지 않게
     }, true);
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key), true);
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('keyup', (e) => this.keys.delete(keyOf(e)), true);
+    releaseKeys(() => this.keys.clear());
   }
   keyMove(dt) {
     const K = this.keys, g = this.goal;
@@ -634,7 +648,8 @@ export class View3D {
     if (K.has('d') || K.has('ArrowRight')) r += 1; if (K.has('a') || K.has('ArrowLeft')) r -= 1;
     g.x += (-s * f + c * r) * sp; g.z += (-c * f - s * r) * sp;
     if (K.has('q')) g.yaw += dt * 1.4; if (K.has('e')) g.yaw -= dt * 1.4;
-    if (K.has('r')) g.pitch += dt * 0.8; if (K.has('f')) g.pitch -= dt * 0.8;
+    const lift = (K.has('r') || K.has('PageUp') || K.has('up') ? 1 : 0) - (K.has('f') || K.has('PageDown') || K.has('down') ? 1 : 0); g.y += lift * dt * (1.2 + g.dist * 0.22);
+    if (K.has('t')) g.pitch += dt * 0.8; if (K.has('g')) g.pitch -= dt * 0.8;
     if (K.has('+') || K.has('=')) g.dist *= Math.exp(-dt * 1.4); if (K.has('-')) g.dist *= Math.exp(dt * 1.4);
     if (f || r) this.auto = false;
     this.ease = 1;
@@ -652,12 +667,13 @@ export class View3D {
     if (this.queue.length || !this.fT || this.noAdapt) { this.fT = now; this.fN = 0; }
     else if (++this.fN >= 40 || (this.fN >= 3 && now - this.fT > 1500)) {
       const ms = (now - this.fT) / this.fN; this.fT = now; this.fN = 0;
-      if (ms > 38 && document.visibilityState === 'visible') { if (this.rs > 0.55) { this.rs = Math.max(0.5, this.rs * 0.8); this.resize(); } else this.noShadow = true; }
+      if (ms > 38 && document.visibilityState === 'visible') { if (this.rs > 0.55) { this.rs = Math.max(0.5, this.rs * 0.8); this.resize(); } else if (!this.noShadow) { this.noShadow = true; this.fx.cap = Math.min(this.fx.cap, 700); this.fx.rate = Math.min(this.fx.rate, 0.45); } }
     }
     // 시뮬레이션에 딸린 움직임은 2D 렌더러의 것을 그대로 돌린다 (차·구급 출동)
     R.time += dt;
     R.emergency.update(dt, speed);
     R.updateCars(dt, speed);
+    R.strikes.update(dt); R.strikes.shakeCanvas(this.canvas); // 날아가던 미사일은 3D 에서도 떨어진다
     this.light(dt, speed);
     this.keyMove(dt); this.moveCam(dt); this.matrices();
     // 월드가 바뀌었으면 칸 정보와 청크를 맞춘다 (빠른 배속에서도 0.3초에 한 번까지만)
@@ -665,7 +681,7 @@ export class View3D {
     if (this.ver !== this.world.version && this.syncT > 0.3) { this.ver = this.world.version; this.syncT = 0; this.syncMaps(); this.syncChunks(); }
     this.buildQueued(this.queue.length > 40 ? 14 : 5);
     const L = this.L, nCars = this.fillCars();
-    this.stepPuffs(dt, speed);
+    this.fx.step(dt, speed); this.fx.collect();
 
     // 1) 그림자 지도: 해 쪽에서 본 깊이 (보는 곳 둘레만)
     const c = this.cam, rad = clamp(c.dist * 0.95, 10, 70), sOn = L.shadow > 0.02 && !this.noShadow;
@@ -702,7 +718,7 @@ export class View3D {
       gl.uniform1f(P.u('uFogDen'), fogDen); gl.uniform1f(P.u('uNight'), L.night); gl.uniform1f(P.u('uTime'), this.time);
       gl.uniform1f(P.u('uShadowOn'), sOn ? L.shadow : 0); gl.uniform1f(P.u('uLit'), L.lit); gl.uniform1f(P.u('uSTex'), 1 / this.sRes);
       if (sOn) gl.uniformMatrix4fv(P.u('uSVP'), false, this.svp);
-      gl.uniform1i(P.u('uShadow'), 0);
+      gl.uniform1i(P.u('uShadow'), 0); this.fx.lightUniforms(P);
     };
     // 하늘
     common(this.pSky); gl.depthMask(false);
@@ -732,15 +748,7 @@ export class View3D {
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
     }
-    // 연기
-    if (this.nPuff) {
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      gl.useProgram(this.pPuff.p); gl.uniformMatrix4fv(this.pPuff.u('uVP'), false, this.vp);
-      gl.uniform3fv(this.pPuff.u('uRight'), this.right); gl.uniform3fv(this.pPuff.u('uUp'), this.up);
-      gl.uniform3fv(this.pPuff.u('uTint'), [0, 1, 2].map((k) => Math.min(1.1, L.sky[k] + L.sun[k] * 0.22)));
-      gl.bindVertexArray(this.vaoPuff); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.nPuff);
-      gl.disable(gl.BLEND); gl.depthMask(true);
-    }
+    this.fx.drawSolids(common); this.fx.draw(common); // 미사일·전투기 → 연기·불·폭발
     gl.bindVertexArray(null);
   }
 
@@ -758,14 +766,15 @@ export class View3D {
   // 차: 2D 렌더러가 굴리는 차 목록을 그대로 3D 자리에 놓는다
   fillCars() {
     const R = this.app.renderer, cars = R.cars, gl = this.gl;
-    if (cars.length > this.carCap) { this.carCap = cars.length * 2; this.carData = new Float32Array(this.carCap * 11); gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); gl.bufferData(gl.ARRAY_BUFFER, this.carData, gl.DYNAMIC_DRAW); }
+    const need = cars.length + R.emergency.units.length;
+    if (need > this.carCap) { this.carCap = need * 2; this.carData = new Float32Array(this.carCap * 11); gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); gl.bufferData(gl.ARRAY_BUFFER, this.carData, gl.DYNAMIC_DRAW); }
     const d = this.carData;
     let n = 0;
-    for (const c of cars) {
-      if (c.j < 0) continue;
-      const T = CAR[c.type] || CAR.sedan, p = R.carPose(c), hl = Math.hypot(p.hx, p.hy) || 1, o = n * 11;
+    for (const c of [...R.emergency.units, ...cars]) {
+      if (c.path ? c.wait > 0 : c.j < 0) continue; // path 가 있으면 출동한 소방차·구급차
+      const T = CAR[c.type] || CAR.sedan, p = c.path ? R.emergency.pose(c) : R.carPose(c), hl = Math.hypot(p.hx, p.hy) || 1, o = n * 11;
       let col = this.carCol && this.carCol.get(c);
-      if (!col) { const list = T.paint || PAINT; col = hsl3(c.em ? [0, 0, 92] : list[c.look % list.length]); (this.carCol ||= new WeakMap()).set(c, col); }
+      if (!col) { const list = T.paint || PAINT; col = hsl3(c.em && !T.paint ? [0, 0, 92] : list[c.look % list.length]); (this.carCol ||= new WeakMap()).set(c, col); }
       d[o] = p.x; d[o + 1] = p.y; d[o + 2] = p.hx / hl; d[o + 3] = p.hy / hl;
       d[o + 4] = T.L; d[o + 5] = T.W; d[o + 6] = (T.h / ZS) * 1.15; d[o + 7] = 0;
       d[o + 8] = col[0]; d[o + 9] = col[1]; d[o + 10] = col[2];
@@ -773,28 +782,5 @@ export class View3D {
     }
     if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 11); }
     return n;
-  }
-
-  // 굴뚝 연기: 보이는 청크의 굴뚝에서 피어올라 바람에 흘러간다
-  stepPuffs(dt, speed) {
-    if (!this.emitters) { this.emitters = []; for (const ch of this.chunks.values()) if (ch.emit && ch.emit.length) this.emitters.push(...ch.emit); }
-    const P = this.puffs, cam = this.cam;
-    if (speed > 0 && !this.lite) for (const e of this.emitters) {
-      if (P.length >= this.puffCap || Math.random() > dt * 5 || Math.hypot(e[0] - cam.x, e[2] - cam.z) > cam.dist * 2.2 + 20) continue;
-      P.push({ x: e[0], y: e[1] + 0.03, z: e[2], vx: 0.10 + Math.random() * 0.06, vy: 0.26 + Math.random() * 0.12, vz: 0.05 + Math.random() * 0.05, age: 0, life: 4 + Math.random() * 3, dark: e[3], s: 0.07 + Math.random() * 0.04 });
-    }
-    const d = this.puffData; let n = 0;
-    for (let k = P.length - 1; k >= 0; k--) {
-      const p = P[k];
-      if (speed > 0) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy *= 1 - dt * 0.25; }
-      if (p.age > p.life) { P[k] = P[P.length - 1]; P.pop(); continue; }
-      if (n >= this.puffCap) continue;
-      const t = p.age / p.life, o = n * 6;
-      d[o] = p.x; d[o + 1] = p.y; d[o + 2] = p.z; d[o + 3] = p.s + t * 0.34;
-      d[o + 4] = Math.min(1, t * 6) * (1 - t) * (p.dark ? 0.5 : 0.36); d[o + 5] = p.dark ? 0.85 : 0;
-      n++;
-    }
-    this.nPuff = n;
-    if (n) { const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, this.puffBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 6); }
   }
 }

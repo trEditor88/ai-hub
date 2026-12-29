@@ -5,6 +5,7 @@ import { BUILDINGS, ROAD_TYPES, ZONE_COLORS, MILESTONES, RAIL, W } from './confi
 import { checkStrike } from './disaster.js';
 import { MUTINY, canAir, canDeploy, deploy, GROUP } from './mutiny.js';
 import { vibrate } from './device.js';
+import { keyOf, isField, releaseKeys } from './keys.js';
 
 export class Input {
   constructor(app) {
@@ -36,7 +37,7 @@ export class Input {
     }, { passive: false });
     window.addEventListener('keydown', (e) => this.key(e, true));
     window.addEventListener('keyup', (e) => this.key(e, false));
-    window.addEventListener('blur', () => this.keys.clear());
+    releaseKeys(() => this.keys.clear());
     document.addEventListener('mouseleave', () => (this.mouseIn = false));
     document.addEventListener('mouseenter', () => (this.mouseIn = true));
     this.mouseIn = true;
@@ -156,8 +157,9 @@ export class Input {
   }
 
   key(e, isDown) {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-    const k = e.key.toLowerCase();
+    const k = keyOf(e).toLowerCase();
+    if (!isDown) { this.keys.delete(k); return; } // 입력칸에서 떼어도 놓는다
+    if (isField(e.target)) return;
     if (isDown) {
       if (k === 'escape') { this.app.ui.selectTool(null); this.app.ui.closePanels(); }
       else if (k === ' ') { e.preventDefault(); this.app.ui.togglePause(); }
@@ -172,8 +174,8 @@ export class Input {
       else if (k === 'q') this.r.zoomAt(this.r.cw / 2, this.r.ch / 2, 1 / 1.2);
       else if (k === 'e') this.r.zoomAt(this.r.cw / 2, this.r.ch / 2, 1.2);
       else if (k === 'v' && !e.ctrlKey && !e.metaKey && !e.repeat) this.app.toggle3d(); // 3D 보기
-      this.keys.add(k);
-    } else this.keys.delete(k);
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) this.keys.add(k);
+    }
   }
 
   update(dt) {

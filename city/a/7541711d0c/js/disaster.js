@@ -51,7 +51,7 @@ export function missileImpact(game, x, y, T, rnd = Math.random) {
   for (const { b, d } of near) {
     out.hurt += 6 + (b.pop || 0) * (d < T.kill ? 0.6 : 0.25) + (b.jobs || 0) * (d < T.kill ? 0.4 : 0.12);
     // 한가운데는 무너지고, 바깥은 불이 붙는다. 큰 시설은 가장자리를 맞으면 버틴다
-    if (d < T.kill || (!b.def && d < T.half && rnd() < 0.5)) { w.clearZone(b); w.removeBuilding(b); out.killed++; }
+    if (d < T.kill || (!b.def && d < T.half && rnd() < 0.5)) { w.clearZone(b); w.wreck(b); out.killed++; }
     else {
       b.struck = 1; // 나중에 불타 무너지거나 버려져 사라져도 다시 지어지지 않게 한다
       if (!b.burning && !b.abandoned) { b.burning = 1; out.burned++; }
@@ -120,7 +120,7 @@ function flood(w, x, y, rnd, T) {
     if (!w.inb(tx, ty)) return;
     const i = w.idx(tx, ty);
     if (w.terrain[i] === TERRAIN.WATER || !free(w, i)) return;
-    w.terrain[i] = TERRAIN.WATER; w.tree[i] = 0; w.zone[i] = 0; dug.push(i);
+    w.terrain[i] = TERRAIN.WATER; w.tree[i] = 0; w.zone[i] = 0; w.takeRuin(i); dug.push(i);
   };
   for (let ty = y - C; ty <= y + C; ty++) for (let tx = x - C; tx <= x + C; tx++) if (Math.hypot(tx - x, ty - y) < T.crater - 0.35 + rnd() * 0.6) dig(tx, ty);
   for (const q of nearest.values()) for (const [px, py] of w.roadPath(x, y, q.x, q.y)) {

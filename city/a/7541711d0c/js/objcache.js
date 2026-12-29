@@ -58,7 +58,7 @@ export class ObjCache {
           const sp = R.treeOf(x, y);
           put(d, x, i, TREE, null, sp, sx - sp.ox, sy - sp.oy, sp.cw, sp.ch);
         }
-        const b = w.bld[i];
+        const b = w.bld[i] || w.ruinAt[i];
         if (b && x === b.x + b.w - 1 && y === b.y + b.h - 1) {
           const sp = R.spriteOf(b);
           put(d, x, i, BLD, b, sp, (b.x - b.y) * HW - sp.ox, (b.x + b.y) * HH - sp.oy, sp.cw, sp.ch);

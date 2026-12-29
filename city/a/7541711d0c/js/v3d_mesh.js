@@ -1,7 +1,8 @@
 // 3D 보기 — 도형 목록(cap3d.js) → 삼각형. 건물 종류마다 한 번만 만들어 두고(원형), 구역(청크)마다 이어 붙여 GPU 에 올린다.
 // 좌표: X = 타일 x, Y = 위(타일 단위), Z = 타일 y.
 import { W, H, BUILDINGS } from './config.js';
-import { capture3d, zoneSprite, buildingSprite, treeSprite } from './sprites.js';
+import { capture3d, zoneSprite, buildingSprite, treeSprite, ruinSprite } from './sprites.js';
+import { ruinKey } from './sprites_ruin.js';
 import { ZS, RS } from './cap3d.js';
 
 export const VB = 28;   // 꼭짓점 하나의 바이트 수
@@ -221,7 +222,7 @@ function buildProto(sp) {
       }
     }
   }
-  return { u: m.u.slice(0, m.n * VB), idx: m.idx.slice(0, m.ni), n: m.n, maxY: m.maxY, emit: (sp.emit || []).map(([x, y, z]) => [x, z / ZS, y]) };
+  return { u: m.u.slice(0, m.n * VB), idx: m.idx.slice(0, m.ni), n: m.n, maxY: m.maxY, boxes: sp.prims.filter((p) => p.t === 'box').map((p) => [p.x0, p.y0, p.x1, p.y1, p.z0 + p.h]), emit: (sp.emit || []).map(([x, y, z]) => [x, z / ZS, y]) };
 }
 
 const protos = new Map();
@@ -232,6 +233,7 @@ function protoOf(key, make) {
   return p;
 }
 export function buildingProto(b) {
+  if (b.ruin) return protoOf(ruinKey(b), () => ruinSprite(b));
   if (BUILDINGS[b.type]) {
     const apt = BUILDINGS[b.type].art && BUILDINGS[b.type].art.k === 'apt', lv = apt ? b.level || 1 : 1;
     return protoOf(`b:${b.type}:${lv}`, () => buildingSprite(b.type, false, lv));
@@ -251,6 +253,11 @@ export function chunkSigs(world) {
     const k = ((b.y / CHUNK) | 0) * nx + ((b.x / CHUNK) | 0);
     list[k].push(b);
     sig[k] = (Math.imul(sig[k] ^ (b.id * 31 + lookOf(b)), 16777619) + b.x * 131 + b.y) | 0;
+  }
+  for (const r of world.ruins) { // 잔해는 번호가 없으므로 모양과 자리로 구분한다
+    const k = ((r.y / CHUNK) | 0) * nx + ((r.x / CHUNK) | 0);
+    list[k].push(r);
+    sig[k] = (Math.imul(sig[k] ^ (r.seed * 31 + r.lean * 8 + 5), 16777619) + r.x * 131 + r.y) | 0;
   }
   const tr = world.tree;
   for (let y = 0; y < H; y++) { const row = ((y / CHUNK) | 0) * nx; for (let x = 0; x < W; x++) if (tr[y * W + x]) { const k = row + ((x / CHUNK) | 0); sig[k] = (sig[k] + x * 7 + y * 13 + 1) | 0; } }

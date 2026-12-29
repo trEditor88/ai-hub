@@ -1,6 +1,6 @@
 // DOM UI: 상단 바 · 건설 도크(그룹 + 검색 격자) · 정보 보기 · 패널(예산·설정·국가·도움말·정보) · 모바일 탭/시트 · 알림
 // PC·크롬북은 떠 있는 도크, 모바일은 하단 탭 + 시트로 배치가 바뀐다 (배치는 CSS, 동작은 여기)
-import { nextMapSize } from './world.js';
+import { REBUILD, RUIN_COST, nextMapSize } from './world.js';
 import { TOOL_GROUPS, BUILDINGS, MILESTONES, ZONE_STATS, ROAD_TYPES, TERRAIN, SPEEDS, CITY_PROBLEMS, RAIL, TOLL, isHW } from './config.js';
 import { OVERLAYS } from './render.js';
 import { QUALITY } from './gfx.js';
@@ -325,10 +325,10 @@ export class UI {
   // 3D 보기를 켜고 끌 때: 건설 도구·미니맵을 숨기고 3D 조작 막대를 보인다
   on3d(on) {
     $('btn3d').classList.toggle('on', on);
-    $('v3dBar').classList.toggle('hidden', !on);
+    $('v3dBar').classList.toggle('hidden', !on); $('v3dLift').classList.toggle('hidden', !on);
     if (!on) return;
     this.app.v3d.syncBar = () => this.sync3d();
-    $('v3dHint').textContent = matchMedia('(pointer: coarse)').matches ? '한 손가락 = 이동 · 두 손가락 = 확대·회전·기울기' : '끌기 = 이동 · 오른쪽 끌기 = 회전 · 휠 = 확대 · Esc = 2D';
+    $('v3dHint').textContent = matchMedia('(pointer: coarse)').matches ? '한 손가락 이동 · 두 손가락 확대·회전 · 건물 두 번 누르면 가운데로' : '끌기 이동 · 오른쪽 끌기 회전 · 휠 확대 · R/F 또는 Shift+끌기 높이 · 건물 더블클릭 가운데로 · Esc 2D';
     this.sync3d();
   }
   sync3d() {
@@ -347,6 +347,14 @@ export class UI {
     // 🧊 3D 보기
     $('btn3d').onclick = () => this.app.toggle3d();
     $('v3dBack').onclick = () => this.app.toggle3d(false);
+    // 높이 단추: 누르고 있는 동안 움직인다. 글쇠로 누르면 한 걸음씩
+    document.querySelectorAll('#v3dLift button').forEach((b) => {
+      const k = b.dataset.lift, off = () => this.app.v3d && this.app.v3d.keys.delete(k);
+      b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); this.app.v3d.keys.add(k); };
+      b.onpointerup = b.onpointercancel = b.onlostpointercapture = off;
+      b.oncontextmenu = (e) => e.preventDefault();
+      b.onclick = (e) => { if (!e.detail) { const g = this.app.v3d.goal; g.y += (k === 'up' ? 1 : -1) * (0.4 + g.dist * 0.05); } };
+    });
     $('v3dAuto').onclick = () => { const v = this.app.v3d; v.auto = !v.auto; this.sync3d(); };
     document.querySelectorAll('#v3dBar [data-tod]').forEach((b) => (b.onclick = () => { this.app.v3d.todLock = b.dataset.tod === '' ? null : +b.dataset.tod; this.sync3d(); }));
     $('btnSave').onclick = () => this.app.saveAll();
@@ -893,6 +901,11 @@ export class UI {
       const c = g.railComp ? g.railComp[i] : -1, L = g.railLines;
       const st = L && c >= 0 ? L.stations[c] : 0, ext = L && c >= 0 ? L.edge[c] : false;
       rows.push(['노선의 기차역', `${st}곳`], ['외부 노선', yes(ext)], ['운행', yes(st >= 2 || (ext && st >= 1))]);
+    } else if (w.ruinAt[i]) {
+      const r = w.ruinAt[i], d = BUILDINGS[r.type], left = REBUILD - r.age;
+      title = `🏚️ ${r.burnt ? '불타 무너진' : '무너진'} ${d ? d.name : `${ZONE_STATS[r.zone].name} 건물`}`;
+      rows.push(['치우기', `칸마다 ${won(RUIN_COST)} · 위에 바로 지어도 치워져요`]);
+      if (w.zone[i]) rows.push(['다시 짓기', left > 0 ? `${left}일쯤 뒤부터 새 건물이 들어서요` : '조건이 맞으면 새 건물이 들어서요']);
     } else {
       title = w.zone[i] ? `${['', '🏠 주거', '🏪 상업', '🏭 산업'][w.zone[i]]} 구역 (빈 땅)` : `🌱 ${TERRAIN_NAME[w.terrain[i]]}${w.tree[i] ? ' (숲)' : ''}`;
       if (w.zone[i]) rows.push(['도로 접근', yes(w.access[i])]);
@@ -937,9 +950,10 @@ export class UI {
       };
     }
     const del = $('infoBulldoze');
-    del.classList.toggle('hidden', !(b || (w.road[i] && !w.isFixed(i)) || w.rail[i]));
+    del.classList.toggle('hidden', !(b || (w.road[i] && !w.isFixed(i)) || w.rail[i] || w.ruinAt[i]));
     del.onclick = () => {
-      const tiles = [[x, y]];
+      const r = !b && w.ruinAt[i], tiles = [[x, y]];
+      if (r) { tiles.length = 0; for (let v = r.y; v < r.y + r.h; v++) for (let u = r.x; u < r.x + r.w; u++) tiles.push([u, v]); } // 잔해는 한 번에 다 치운다
       const { cost } = w.bulldozeCost(tiles);
       if (cost > g.state.money) return this.toast('💸 자금이 부족합니다', 'bad');
       w.bulldoze(tiles); g.state.money -= cost; g.recomputeAll(); this.app.sfx('bulldoze');

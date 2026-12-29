@@ -4,6 +4,7 @@ import { REBUILD, RUIN_COST, nextMapSize } from './world.js';
 import { TOOL_GROUPS, BUILDINGS, MILESTONES, ZONE_STATS, ROAD_TYPES, TERRAIN, SPEEDS, CITY_PROBLEMS, RAIL, TOLL, isHW } from './config.js';
 import { OVERLAYS } from './render.js';
 import { QUALITY } from './gfx.js';
+import { WEATHER } from './weather.js';
 import { PROFILES } from './device.js';
 import * as N from './nation.js';
 import { MISSILES, loadOf, crisisLoads } from './disaster.js';
@@ -335,6 +336,7 @@ export class UI {
     const v = this.app.v3d;
     $('v3dAuto').classList.toggle('on', v.auto);
     document.querySelectorAll('#v3dBar [data-tod]').forEach((b) => b.classList.toggle('on', (b.dataset.tod === '' ? null : +b.dataset.tod) === v.todLock));
+    const w = this.app.renderer.wx.mode; $('v3dWx').textContent = '날씨 ' + (w === 'auto' ? '흐름' : WEATHER[w].name); $('v3dWx').classList.toggle('on', w !== 'auto');
   }
 
   // ───────── 상단 바 · 패널 ─────────
@@ -355,6 +357,7 @@ export class UI {
       b.oncontextmenu = (e) => e.preventDefault();
       b.onclick = (e) => { if (!e.detail) { const g = this.app.v3d.goal; g.y += (k === 'up' ? 1 : -1) * (0.4 + g.dist * 0.05); } };
     });
+    $('v3dWx').onclick = () => { const R = this.app.renderer, o = ['auto', 'clear', 'cloudy', 'rain', 'storm', 'snow', 'blizzard', 'fog'], k = o[(o.indexOf(R.wx.mode) + 1) % o.length]; this.app.setGfxOpt('weather', k); R.wx.set(k, k !== 'auto'); this.sync3d(); };
     $('v3dAuto').onclick = () => { const v = this.app.v3d; v.auto = !v.auto; this.sync3d(); };
     document.querySelectorAll('#v3dBar [data-tod]').forEach((b) => (b.onclick = () => { this.app.v3d.todLock = b.dataset.tod === '' ? null : +b.dataset.tod; this.sync3d(); }));
     $('btnSave').onclick = () => this.app.saveAll();

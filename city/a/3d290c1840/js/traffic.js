@@ -140,6 +140,7 @@ export class Traffic {
   // 이 교차로에 들어가도 되는가
   clear(c, w) {
     const j = c.j, L = this.list, L2 = c.L * 2 + 0.08, k = c.k, out = k >= 0 ? dirOf(j, k) : c.out, t = turnOf(c.out, out);
+    if (this.walk && (this.walk.has(c.i * 4 + c.out) || (k >= 0 && this.walk.has(k * 4 + (out ^ 1))))) return false; // 건널목에 사람이 있다 (v3d_street.js)
     if (this.sig[j]) {
       const s = this.signal(j, c.out >> 1);
       if (s === 2 || (s === 1 && c.v < 0.8)) return false;

@@ -8,7 +8,7 @@ import { ZS, RS } from './cap3d.js';
 export const VB = 28;   // 꼭짓점 하나의 바이트 수
 export const CHUNK = 16; // 청크 한 변(타일)
 // 재질 번호 (셰이더 mesh 와 맞춘다)
-export const MAT = { SOLID: 0, WINS: 1, LAMP: 2, LEAF: 3, SPIN: 4 };
+export const MAT = { SOLID: 0, WINS: 1, LAMP: 2, LEAF: 3, SPIN: 4, PAINT: 5, GLASS: 6, BULB: 7 };
 
 // 꼭짓점: 위치 f32×3 | 법선 i8×3 + 재질 i8 | 색 u8×3 + 음영(ao) u8 | u16×4 (u, v, 씨앗, 창 비율)
 export class Mesh {
@@ -37,11 +37,11 @@ export class Mesh {
 }
 
 const clamp1 = (v) => Math.max(0, Math.min(1, v));
-const mul = (c, k) => [clamp1(c[0] * k), clamp1(c[1] * k), clamp1(c[2] * k)];
-const rnd = (a, b) => { let h = Math.imul((a * 73856093) ^ (b * 19349663), 2654435761); h ^= h >>> 15; return (h >>> 0) / 4294967296; };
+export const mul = (c, k) => [clamp1(c[0] * k), clamp1(c[1] * k), clamp1(c[2] * k)];
+export const rnd = (a, b) => { let h = Math.imul((a * 73856093) ^ (b * 19349663), 2654435761); h ^= h >>> 15; return (h >>> 0) / 4294967296; };
 
 // 벽: 아래 두 점(a, b)은 땅에 가까워 어둡게, 위 두 점(c, d)은 밝게
-function wall(m, a, b, c, d, nx, ny, nz, col, lo = 1, mat = 0, uv = null, seed = 0, fr = 0) {
+export function wall(m, a, b, c, d, nx, ny, nz, col, lo = 1, mat = 0, uv = null, seed = 0, fr = 0) {
   const q = uv || [0, 0, 0, 0, 0, 0, 0, 0];
   m.quad(
     m.v(a[0], a[1], a[2], nx, ny, nz, mat, col, lo, q[0], q[1], seed, fr),
@@ -51,7 +51,7 @@ function wall(m, a, b, c, d, nx, ny, nz, col, lo = 1, mat = 0, uv = null, seed =
 }
 
 // 회전체: prof = [[높이, 반지름], …] (타일 단위). 끝 반지름이 0 보다 크면 뚜껑을 덮는다
-function revolve(m, cx, cz, prof, col, N = 12, mat = 0, aoLo = 0.75, capCol = col) {
+export function revolve(m, cx, cz, prof, col, N = 12, mat = 0, aoLo = 0.75, capCol = col) {
   const rows = [];
   for (let k = 0; k < prof.length; k++) {
     const [y, r] = prof[k], a = prof[Math.max(0, k - 1)], b = prof[Math.min(prof.length - 1, k + 1)];
@@ -69,7 +69,7 @@ function revolve(m, cx, cz, prof, col, N = 12, mat = 0, aoLo = 0.75, capCol = co
 }
 
 // 타원체(나무 수관): 아래는 그늘져 어둡고 위는 밝다. u = 바람에 흔들리는 정도
-function blob(m, cx, cy, cz, rx, ry, col, lat = 4, lon = 7, sway = 0.5) {
+export function blob(m, cx, cy, cz, rx, ry, col, lat = 4, lon = 7, sway = 0.5) {
   const rows = [];
   for (let k = 0; k <= lat; k++) {
     const p = (k / lat) * Math.PI, sp = Math.sin(p), cp = -Math.cos(p), row = [];

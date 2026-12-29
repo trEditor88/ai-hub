@@ -60,7 +60,7 @@ export class Game {
   }
 
   // at: 알림을 눌렀을 때 화면을 옮길 칸 { x, y }
-  notify(text, kind = 'info', at = null) { this.events.push({ text, kind, at }); }
+  notify(text, kind = 'info', at = null, group = null) { this.events.push({ text, kind, at, group }); } // group: { id, n, text(n) } 같은 일이 이어지면 알림 하나에 수만 더한다 (ui.js toast)
 
   // 시설(구역 건물이 아닌 것)만 모은 목록: 시설은 구조가 바뀔 때만 생기고 없어진다 → 수천 채를 매번 훑지 않는다
   facilities() {
@@ -846,7 +846,7 @@ export class Game {
     const w = this.world, s = this.stats;
     let changed = false;
     for (const r of w.ruins) r.age++;
-    const put = [], lost = []; // 큰불에서는 알림을 건물마다 띄우지 않고 하루에 한 번으로 묶는다
+    const put = [], lost = [], left = []; // 큰불에서는 알림을 건물마다 띄우지 않고 하루에 한 번으로 묶는다
     for (const b of [...w.buildings]) {
       b.age++;
       if (b.burning) {
@@ -883,13 +883,14 @@ export class Game {
       b.bad = problem ? b.bad + 1 : Math.max(0, b.bad - 2);
       if (b.bad > 30) {
         b.abandoned = true; b.abDays = 0; changed = true; w.version++;
-        this.notify('🏚️ 건물이 방치되었습니다 (전력/수도/도로 확인)', 'bad', this.spot(b));
+        left.push(this.spot(b));
       }
       // 심한 오염 → 주거 레벨 하락
       if (b.zone === 1 && b.level > 1 && w.pol[w.idx(b.x, b.y)] > 55 && Math.random() < 0.01) { w.touch(b); b.level--; w.version++; }
     }
     if (put.length) this.notify(put.length > 1 ? `🚒 소방대가 화재 ${put.length}건을 진압했습니다` : '🚒 소방대가 화재를 진압했습니다', 'good', put[0]);
     if (lost.length) this.notify(lost.length > 1 ? `🔥 건물 ${lost.length}채가 화재로 소실되었습니다` : '🔥 건물이 화재로 소실되었습니다', 'bad', lost[0]);
+    if (left.length) { const text = (n) => (n > 1 ? `🏚️ 건물 ${n.toLocaleString()}곳이 방치되었습니다 (전력/수도/도로 확인)` : '🏚️ 건물이 방치되었습니다 (전력/수도/도로 확인)'); this.notify(text(left.length), 'bad', left[0], { id: 'left', n: left.length, text }); }
     // 화재 발생
     if (s.pop > 150 && w.buildings.length) {
       for (let k = 0; k < 3; k++) {
@@ -898,7 +899,7 @@ export class Game {
         const f = w.cov.fire[w.idx(b.x, b.y)];
         if (Math.random() < 0.0035 * (1 - f) * (1 - f)) {
           b.burning = 1; changed = true;
-          this.notify(`🔥 화재 발생! 소방서 커버리지를 확인하세요`, 'bad', this.spot(b));
+          this.notify('🔥 화재 발생! 소방서 커버리지를 확인하세요', 'bad', this.spot(b), { id: 'fire', n: 1, text: (n) => (n > 1 ? `🔥 화재 ${n}건 발생! 소방서 커버리지를 확인하세요` : '🔥 화재 발생! 소방서 커버리지를 확인하세요') });
         }
       }
     }
